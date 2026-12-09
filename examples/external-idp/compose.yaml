@@ -89,13 +89,17 @@ services:
       ACME_OIDC_GROUP_PREFIX: ${OIDC_GROUP_PREFIX:-}
       ACME_POST_LOGOUT_REDIRECT_URL: ${POST_LOGOUT_URL:-https://${CONSOLE_HOST}/}
 
-      # The staff console: a second client at the same issuer, on its own
+      # The staff console: a second client, on its own
       # hostname. Empty STAFF_HOST means there is none, and every hostname
       # answers as the customer console.
       ACME_STAFF_HOST: ${STAFF_HOST:-}
+      # Only if your provider gives the staff client its own issuer (authentik
+      # does, per application); empty means the console's issuer.
+      ACME_STAFF_OIDC_ISSUER: ${STAFF_OIDC_ISSUER:-}
       ACME_STAFF_OIDC_CLIENT_ID: ${STAFF_OIDC_CLIENT_ID:-}
       ACME_STAFF_OIDC_CLIENT_SECRET: ${STAFF_OIDC_CLIENT_SECRET:-}
       ACME_STAFF_OIDC_REDIRECT_URL: ${STAFF_HOST:+https://${STAFF_HOST}/api/admin/auth/callback}
+      ACME_STAFF_ADMIN_GROUPS: ${STAFF_ADMIN_GROUPS:-acmealias-admins}
 
       ACME_TRUSTED_PROXY_CIDRS: ${NETWORK_SUBNET:-172.29.53.0/24}
       ACME_VERIFY_RESOLVER: ${ACME_VERIFY_RESOLVER:-1.1.1.1:53}

@@ -49,6 +49,13 @@ type meView struct {
 	// selected, to decide whether the upgrade screen offers a purchase or a
 	// creation.
 	Monetized bool `json:"monetized"`
+
+	// Staff says whether the caller's groups name a configured admin group
+	// (staff-activity D4), and StaffConsoleURL is where the staff console is —
+	// set only when Staff is true AND a staff host is configured, so nobody
+	// else learns the staff surface exists.
+	Staff           bool    `json:"staff"`
+	StaffConsoleURL *string `json:"staffConsoleUrl"`
 }
 
 func (a *admin) me(c echo.Context) error {
@@ -68,6 +75,10 @@ func (a *admin) me(c echo.Context) error {
 		// put in the path without a second request — and knows to render the
 		// picker when the answer is none (design P19).
 		SelectedAccountID: sess.SelectedAccountID,
+	}
+	v.Staff = authz.IsStaff([]string(sess.Groups), a.opts.Config.StaffAdminGroups)
+	if v.Staff {
+		v.StaffConsoleURL = staffConsoleURL(a.opts.Config.StaffHost, a.opts.Config.StaffOIDCRedirectURL)
 	}
 	if v.Groups == nil {
 		v.Groups = []string{}

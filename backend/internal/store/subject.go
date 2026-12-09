@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -156,6 +157,16 @@ func FindOrCreateUser(ctx context.Context, db *gorm.DB, subject, displayName, em
 		return nil, fmt.Errorf("store: create user %q: %w", subject, err)
 	}
 	return &u, nil
+}
+
+// StampSignIn records a person's latest sign-in to the customer console
+// (staff-activity D7). users is global and unpolicied, so no scope is needed.
+func StampSignIn(ctx context.Context, db *gorm.DB, userID model.ID, at time.Time) error {
+	if err := db.WithContext(ctx).Model(&model.User{}).Where("id = ?", userID).
+		Update("last_signed_in_at", at).Error; err != nil {
+		return fmt.Errorf("store: record sign-in for user %s: %w", userID, err)
+	}
+	return nil
 }
 
 // RolesFor loads roles with their grants, within one account.

@@ -223,6 +223,11 @@ var settingsTheLegacyLoaderNeverHad = map[string]string{
 	"ObservationHandshakeTimeout":     "added by domain-diagnostics task 4.5; the frozen loader predates the field",
 	"ObservationFullResolutionWindow": "added by domain-diagnostics task 4.5; the frozen loader predates the field",
 	"ObservationRetention":            "added by domain-diagnostics task 4.5; the frozen loader predates the field",
+
+	// staff-activity task 1.1 and the owner's decision on its open question 3.
+	"StaffAdminGroups":        "added by staff-activity; the frozen loader predates the field",
+	"StaffSessionMaxLifetime": "added by staff-activity; the frozen loader predates the field",
+	"StaffOIDCIssuer":         "added by staff-activity; the frozen loader predates the field",
 }
 
 func diffConfig(want, got Config) []string {

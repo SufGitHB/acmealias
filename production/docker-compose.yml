@@ -193,6 +193,17 @@ services:
       ACME_OIDC_REDIRECT_URL: https://console.acmealias.com/api/v1/auth/callback
       ACME_POST_LOGOUT_REDIRECT_URL: https://www.acmealias.com
 
+      # The staff console on its own host, signed in through its own authentik
+      # application (authentik issues per application, so the issuer differs
+      # from the console's). Only members of acmealias-admins get in; the
+      # blueprint creates that group and the application's binding to it.
+      ACME_STAFF_HOST: admin.acmealias.com
+      ACME_STAFF_OIDC_ISSUER: https://auth.acmealias.com/application/o/acmeservice-admin/
+      ACME_STAFF_OIDC_CLIENT_ID: ${ACME_ADMIN_OIDC_CLIENT_ID}
+      ACME_STAFF_OIDC_CLIENT_SECRET: ${ACME_ADMIN_OIDC_CLIENT_SECRET}
+      ACME_STAFF_OIDC_REDIRECT_URL: https://admin.acmealias.com/api/admin/auth/callback
+      ACME_STAFF_ADMIN_GROUPS: acmealias-admins
+
       # traefik reaches us from the compose network, so its address is what
       # X-Forwarded-For must be believed from — and only from.
       ACME_TRUSTED_PROXY_CIDRS: 192.168.235.96/28
@@ -295,6 +306,8 @@ services:
   # --- the marketing site ----------------------------------------------------
   acmesite:
     image: harbor.rand0m.me/public/acmesite:${IMAGE_TAG:-latest}
+    labels:
+      - diun.enable=false   # own image, changes on every CI deploy; not watched by Diun (image-update notifications)
     restart: unless-stopped
     environment:
       # WHERE THE SIGN IN AND SIGN UP BUTTONS GO, and the reason this variable
@@ -306,8 +319,6 @@ services:
       # The image is built once by CI and deployed to whichever host has it, so
       # the address is configuration read at start-up rather than a value baked
       # in at build time. It must be scheme and host with no path; acmesite
-    labels:
-      - diun.enable=false   # own image, changes on every CI deploy; not watched by Diun (image-update notifications)
       # refuses to start on anything else, and also refuses if it is set and
       # matches nothing in the site — which is what catches somebody editing the
       # markup out from under the substitution.

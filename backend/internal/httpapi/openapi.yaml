@@ -374,11 +374,23 @@ paths:
         `roles` and `permissions` describe what the caller may do IN THE SELECTED ACCOUNT, and are
         empty when no account is selected — which is the state every session starts in.
       responses:
-        "200": { description: OK }
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  staff: { type: boolean }
+                  staffConsoleUrl: { type: string, nullable: true, format: uri }
 
   /accounts:
     get:
       summary: The accounts this person belongs to
+
+        `staff` says whether the groups the caller signed in with name one of the deployment's
+        staff groups. `staffConsoleUrl` is the staff console's address, and is `null` unless
+        `staff` is true and the deployment has a staff console.
       description: Reachable with no account selected.
       responses:
         "200":

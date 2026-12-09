@@ -25,10 +25,13 @@ func SessionFromContext(c echo.Context) *model.Session {
 	return s
 }
 
-// Authenticator resolves a request's console session. *oidcauth.Service
-// satisfies it; the interface is here only to keep authz from importing it.
+// Authenticator resolves a request's session for one plane — the customer
+// console's (model.PlaneConsole) or the staff surface's (model.PlaneStaff). It
+// must refuse a session minted by the other plane (staff-activity D3).
+// *oidcauth.Service satisfies it; the interface is here only to keep authz from
+// importing it.
 type Authenticator interface {
-	Authenticate(ctx context.Context, r *http.Request) (*model.Session, error)
+	Authenticate(ctx context.Context, r *http.Request, plane string) (*model.Session, error)
 }
 
 // Guard establishes who is asking. It no longer decides what they may do.
@@ -53,17 +56,27 @@ type Guard struct {
 // where `adminctl` runs the same code (design P7) — a rule enforced at the door
 // was a rule the CLI walked straight past.
 func (g *Guard) Authenticated() echo.MiddlewareFunc {
-	log := g.Log
-	if log == nil {
-		log = slog.Default()
+	return g.authenticate(model.PlaneConsole)
+}
+
+func (g *Guard) logger() *slog.Logger {
+	if g.Log == nil {
+		return slog.Default()
 	}
+	return g.Log
+}
+
+// authenticate is Authenticated and StaffSession: resolve the session of one
+// plane, 401 otherwise.
+func (g *Guard) authenticate(plane string) echo.MiddlewareFunc {
+	log := g.logger()
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
 			req := c.Request()
-			sess, err := g.Auth.Authenticate(req.Context(), req)
+			sess, err := g.Auth.Authenticate(req.Context(), req, plane)
 			if err != nil {
-				log.DebugContext(req.Context(), "console request unauthenticated",
-					slog.String("reason", err.Error()))
+				log.DebugContext(req.Context(), "request unauthenticated",
+					slog.String("plane", plane), slog.String("reason", err.Error()))
 				return echo.NewHTTPError(http.StatusUnauthorized, "not signed in")
 			}
 			c.Set(SessionContextKey, sess)

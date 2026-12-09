@@ -565,18 +565,27 @@ grants nothing, and is reported at startup.
 
 One deployment, two hostnames, two applications at the identity provider, so a
 token minted for one is not a token for the other. `staff.oidc` has the same
-shape as `oidc` above, because it is the same idea; three of its fields are wired
-today, and the staff plane shares the console's issuer and group mapping. The
-other three — `staff.oidc.issuer`, `staff.oidc.groups_claim`,
-`staff.oidc.group_prefix` — exist in the schema and are read by nothing: setting
-one is accepted and has no effect.
+shape as `oidc` above, because it is the same idea; four of its fields are wired,
+and the staff plane shares the console's group mapping. The other two —
+`staff.oidc.groups_claim`, `staff.oidc.group_prefix` — exist in the schema and are
+read by nothing: setting one is accepted and has no effect.
 
 | Path | Variable | Default | Meaning |
 | --- | --- | --- | --- |
 | `staff.host` | `ACME_STAFF_HOST` | *empty* | The staff hostname. Empty means this deployment has no staff surface, and everything answers as the customer plane. |
+| `staff.oidc.issuer` | `ACME_STAFF_OIDC_ISSUER` | *empty* | The staff application's issuer. authentik gives every application its own (`https://<auth host>/application/o/acmeservice-admin/`), so with authentik this must be set; empty means `oidc.issuer`, which suits a provider with one issuer per realm. |
 | `staff.oidc.client_id` | `ACME_STAFF_OIDC_CLIENT_ID` | *empty* | The staff application's client id. |
 | `staff.oidc.client_secret` | `ACME_STAFF_OIDC_CLIENT_SECRET` | *empty* | Its secret. |
-| `staff.oidc.redirect_url` | `ACME_STAFF_OIDC_REDIRECT_URL` | *empty* | Its callback, on the staff hostname — the session cookie is host-only, so a callback landing on the wrong hostname sets the cookie for the wrong surface. |
+| `staff.oidc.redirect_url` | `ACME_STAFF_OIDC_REDIRECT_URL` | *empty* | Its callback, on the staff hostname — the session cookie is host-only, so a callback landing on the wrong hostname sets the cookie for the wrong surface. Must be on `staff.host`; the service refuses to start otherwise. Its origin is also the staff console address shown to staff. |
+| `staff.admin_groups` | `ACME_STAFF_ADMIN_GROUPS` | `acmealias-admins` | Who is staff, comma-separated. A session is staff when the groups it signed in with name one of these — compared exactly and case-sensitively, **after** `ACME_OIDC_GROUP_PREFIX` is stripped (with prefix `/acme/`, a Keycloak path `/acme/acmealias-admins` matches `acmealias-admins`). Empty means nobody is staff, and the service logs one warning at start-up when a staff host is set. Changes take effect at restart for every open session. |
+| `staff.session_max_lifetime` | `ACME_STAFF_SESSION_MAX_LIFETIME` | `2h` | Absolute lifetime of a staff session — shorter than the console's 8 h because a staff session reads every account. The idle timeout is `oidc.session_idle_timeout`. |
+
+**Restrict the identity provider's staff application to the same group.** `staff.admin_groups`
+decides what the service lets a staff session read; the identity provider's policy on the staff
+application decides who can get a staff session at all. Name the same group in both. The shipped
+blueprints create `acmealias-admins` and bind the staff application to it. A person admitted by the
+identity provider but not in `staff.admin_groups` reaches the staff console and is shown a refusal
+naming the groups they have and the group they need.
 
 ### `challenge` — validation records and who is believed about them
 
@@ -711,6 +720,17 @@ docker compose logs -f acmeservice     # watch migrations apply, then listeners 
 Migrations apply automatically under an advisory lock, and the service drains in-flight work on
 `SIGTERM`. **A restart during an active issuance is safe**: challenge values
 live in PostgreSQL precisely so that a redeploy at the wrong moment does not fail a renewal.
+
+> **Upgrading to the staff activity release: move your operators into `acmealias-admins`**
+>
+> The staff application used to be restricted to the identity-provider group `acme-admin`. It is
+> now restricted to `acmealias-admins`, the same group `ACME_STAFF_ADMIN_GROUPS` names by default.
+> Re-applying the shipped blueprint creates `acmealias-admins`, binds the staff application to it
+> and removes the old `acme-admin` binding — but it does not move anybody. Until you add the people
+> who run the deployment to `acmealias-admins` (authentik: *Directory → Groups*), nobody can sign in
+> to the staff console. `acme-admin` is left in place and no longer grants anything; delete it once
+> nobody needs it. Migration `000012` (staff sessions, the staff log, last sign-in times) applies
+> automatically.
 
 > **Rolling back is not symmetric**
 >

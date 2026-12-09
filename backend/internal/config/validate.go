@@ -76,6 +76,31 @@ func (c Config) Validate() error {
 		}
 	}
 
+	if c.StaffOIDCIssuer != "" {
+		if u, err := url.Parse(c.StaffOIDCIssuer); err != nil {
+			errs.add("ACME_STAFF_OIDC_ISSUER", err)
+		} else if u.Scheme == "" || u.Host == "" {
+			errs.add("ACME_STAFF_OIDC_ISSUER", fmt.Errorf("must be an absolute URL"))
+		}
+	}
+
+	// The staff console's address is the origin of the staff redirect URL
+	// (staff-activity D4), and the staff tree answers only on the staff host
+	// (D3). The two must therefore name the same host, or the address the
+	// customer console links to is one on which the staff API answers 404.
+	if c.StaffHost != "" && c.StaffOIDCRedirectURL != "" {
+		u, err := url.Parse(c.StaffOIDCRedirectURL)
+		switch {
+		case err != nil:
+			errs.add("ACME_STAFF_OIDC_REDIRECT_URL", err)
+		case u.Scheme == "" || u.Host == "":
+			errs.add("ACME_STAFF_OIDC_REDIRECT_URL", fmt.Errorf("must be an absolute URL"))
+		case !strings.EqualFold(u.Hostname(), hostOnly(c.StaffHost)):
+			errs.add("ACME_STAFF_OIDC_REDIRECT_URL",
+				fmt.Errorf("host %q differs from ACME_STAFF_HOST %q; the staff API answers only on the staff host", u.Hostname(), c.StaffHost))
+		}
+	}
+
 	positive := func(name string, d interface{ Seconds() float64 }) {
 		if d.Seconds() <= 0 {
 			errs.add(name, fmt.Errorf("must be positive"))
@@ -93,6 +118,7 @@ func (c Config) Validate() error {
 	positive("ACME_ACTIVATION_SETTLED_INTERVAL", c.ActivationSettledInterval)
 	positive("ACME_SESSION_IDLE_TIMEOUT", c.SessionIdleTimeout)
 	positive("ACME_SESSION_MAX_LIFETIME", c.SessionMaxLifetime)
+	positive("ACME_STAFF_SESSION_MAX_LIFETIME", c.StaffSessionMaxLifetime)
 	positive("ACME_SHUTDOWN_GRACE", c.ShutdownGracePeriod)
 	if c.InteractionRetention < 0 {
 		errs.add("ACME_INTERACTION_RETENTION", fmt.Errorf("must not be negative"))
@@ -144,6 +170,15 @@ func (c Config) Validate() error {
 	}
 
 	return errs.errOrNil()
+}
+
+// hostOnly strips an optional port from a configured host, so ACME_STAFF_HOST
+// may be written `admin.localhost` or `admin.localhost:8080`.
+func hostOnly(h string) string {
+	if host, _, err := net.SplitHostPort(h); err == nil {
+		return host
+	}
+	return h
 }
 
 // validateAbsoluteDNSName is a minimal, local check that name is a

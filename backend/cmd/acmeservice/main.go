@@ -68,6 +68,13 @@ func serve() int {
 	// cfg renders through config.LogValue, which redacts the database
 	// password and the OIDC client secret.
 	log.Info("starting acmeservice", "version", version, "config", cfg)
+	// Not an error: a deployment may run the staff surface for its sign-in alone
+	// while it decides who is staff. But a staff console that refuses everybody
+	// looks broken, so say why once (staff-activity D1).
+	if cfg.StaffHost != "" && !authz.AnyStaffGroup(cfg.StaffAdminGroups) {
+		log.Warn("a staff host is configured but ACME_STAFF_ADMIN_GROUPS is empty: nobody is staff, and the staff console refuses everybody",
+			"staff_host", cfg.StaffHost)
+	}
 
 	if err := runService(cfg, log); err != nil {
 		log.Error("startup failed", "error", err)
@@ -163,6 +170,7 @@ func runService(cfg config.Config, log *slog.Logger) error {
 			Metrics: metrics,
 			Guard:   &authz.Guard{Auth: auth, Log: log},
 			Auth:    auth,
+			Staff:   auth,
 			View:    view,
 			Config:  cfg,
 			Mail:    mailer,

@@ -15,12 +15,14 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
 	"gorm.io/gorm"
 
 	"gitlab-mcww-admin.versioncontrol.io/tools/acmeservice/internal/config"
+	"gitlab-mcww-admin.versioncontrol.io/tools/acmeservice/internal/model"
 )
 
 // Service holds the configuration, the database handle and the lazily
@@ -32,6 +34,10 @@ type Service struct {
 
 	mu   sync.Mutex
 	prov *oidc.Provider
+	// staffProv is the staff application's provider when it has an issuer of
+	// its own (authentik issues per application). Nil until first used, and
+	// never used when the staff issuer is empty or the console's.
+	staffProv *oidc.Provider
 }
 
 // New returns a Service. It does not dial the identity provider — see
@@ -53,26 +59,87 @@ func New(cfg config.Config, db *gorm.DB) *Service {
 // discovery call. That costs at most one round trip on a cold process; if it
 // ever matters, replace with a singleflight keyed on the issuer.
 func (s *Service) discover(ctx context.Context) (*oidc.Provider, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.prov != nil {
-		return s.prov, nil
-	}
-	p, err := oidc.NewProvider(ctx, s.cfg.OIDCIssuer)
-	if err != nil {
-		return nil, fmt.Errorf("oidcauth: discover %q: %w", s.cfg.OIDCIssuer, err)
-	}
-	s.prov = p
-	return s.prov, nil
+	return s.discoverFor(ctx, s.client(model.PlaneConsole))
 }
 
-// oauth2Config builds the exchange configuration for a discovered provider.
+// discoverFor is discover for one plane's issuer. The staff plane shares the
+// console's provider unless it is configured with an issuer of its own.
+func (s *Service) discoverFor(ctx context.Context, pc planeClient) (*oidc.Provider, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	slot := &s.prov
+	if pc.issuer != s.cfg.OIDCIssuer {
+		slot = &s.staffProv
+	}
+	if *slot != nil {
+		return *slot, nil
+	}
+	p, err := oidc.NewProvider(ctx, pc.issuer)
+	if err != nil {
+		return nil, fmt.Errorf("oidcauth: discover %q: %w", pc.issuer, err)
+	}
+	*slot = p
+	return p, nil
+}
+
+// planeClient is one of the two OIDC applications this service signs people in
+// through: the customer console's, or the staff surface's (staff-activity D3).
+// Both share the issuer, the groups claim and the prefix; they differ in client,
+// in the cookies they set, and in how long the session they mint lives.
+type planeClient struct {
+	plane         string // model.PlaneConsole or model.PlaneStaff
+	issuer        string
+	clientID      string
+	clientSecret  string
+	redirectURL   string
+	flowCookie    string
+	sessionCookie string
+	maxLifetime   time.Duration
+}
+
+// client returns the application for a plane. Anything but the staff plane is
+// the console, so an unknown value can never select the staff client.
+func (s *Service) client(plane string) planeClient {
+	if plane == model.PlaneStaff {
+		issuer := s.cfg.StaffOIDCIssuer
+		if issuer == "" {
+			issuer = s.cfg.OIDCIssuer
+		}
+		return planeClient{
+			plane:         model.PlaneStaff,
+			issuer:        issuer,
+			clientID:      s.cfg.StaffOIDCClientID,
+			clientSecret:  s.cfg.StaffOIDCClientSecret,
+			redirectURL:   s.cfg.StaffOIDCRedirectURL,
+			flowCookie:    StaffFlowCookieName,
+			sessionCookie: StaffSessionCookieName,
+			maxLifetime:   s.cfg.StaffSessionMaxLifetime,
+		}
+	}
+	return planeClient{
+		plane:         model.PlaneConsole,
+		issuer:        s.cfg.OIDCIssuer,
+		clientID:      s.cfg.OIDCClientID,
+		clientSecret:  s.cfg.OIDCClientSecret,
+		redirectURL:   s.cfg.OIDCRedirectURL,
+		flowCookie:    flowCookieName,
+		sessionCookie: SessionCookieName,
+		maxLifetime:   s.cfg.SessionMaxLifetime,
+	}
+}
+
+// oauth2Config builds the console's exchange configuration for a discovered
+// provider.
 func (s *Service) oauth2Config(p *oidc.Provider) *oauth2.Config {
+	return s.oauth2ConfigFor(p, s.client(model.PlaneConsole))
+}
+
+func (s *Service) oauth2ConfigFor(p *oidc.Provider, pc planeClient) *oauth2.Config {
 	return &oauth2.Config{
-		ClientID:     s.cfg.OIDCClientID,
-		ClientSecret: s.cfg.OIDCClientSecret,
+		ClientID:     pc.clientID,
+		ClientSecret: pc.clientSecret,
 		Endpoint:     p.Endpoint(),
-		RedirectURL:  s.cfg.OIDCRedirectURL,
+		RedirectURL:  pc.redirectURL,
 		Scopes:       []string{oidc.ScopeOpenID, "profile", "email"},
 	}
 }
@@ -100,9 +167,13 @@ func endSessionEndpoint(p *oidc.Provider) string {
 	return meta.EndSessionEndpoint
 }
 
-// verifier validates ID tokens against the provider's JWKS for our client id:
+// verifier validates ID tokens against the provider's JWKS for a client id:
 // signature, issuer, audience and expiry. The nonce is checked separately in
 // Callback, because only the caller knows which nonce it sent.
-func (s *Service) verifier(p *oidc.Provider) *oidc.IDTokenVerifier {
-	return p.Verifier(&oidc.Config{ClientID: s.cfg.OIDCClientID})
+//
+// The audience is the plane's own client, so a token minted for the console's
+// client is refused at the staff callback and the other way round — the
+// separation public-edition U12 rests on.
+func (s *Service) verifier(p *oidc.Provider, clientID string) *oidc.IDTokenVerifier {
+	return p.Verifier(&oidc.Config{ClientID: clientID})
 }

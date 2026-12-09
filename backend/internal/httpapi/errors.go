@@ -33,6 +33,7 @@ type ErrorBody struct {
 // inventory.CreateDomain's error unchanged and get the right code.
 //
 //	inventory.ErrInvalid (== dnsname.ErrInvalid)  400
+//	store.ErrStaffInvalid                          400
 //	store.ErrAmountNotOffered                      400
 //	store.ErrAccountSuspended                      402
 //	inventory.ErrConflict                          409
@@ -77,7 +78,7 @@ func (a *admin) mapError(err error, c echo.Context) (int, any) {
 	}
 
 	switch {
-	case errors.Is(err, inventory.ErrInvalid):
+	case errors.Is(err, inventory.ErrInvalid), errors.Is(err, store.ErrStaffInvalid):
 		return http.StatusBadRequest, ErrorBody{Message: err.Error()}
 	case errors.Is(err, authz.ErrInvalidGrant):
 		return http.StatusBadRequest, ErrorBody{Message: err.Error()}

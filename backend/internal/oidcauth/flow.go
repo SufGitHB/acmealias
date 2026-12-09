@@ -23,6 +23,11 @@ import (
 // cleared the moment the callback reads it.
 const flowCookieName = "acme_oidc_flow"
 
+// StaffFlowCookieName is flowCookieName for the staff surface's sign-in. A
+// different name so a console sign-in and a staff sign-in started in the same
+// browser cannot consume each other's state.
+const StaffFlowCookieName = "acme_staff_oidc_flow"
+
 // flowCookieTTL bounds how long a started sign-in may take to come back.
 const flowCookieTTL = 10 * time.Minute
 
@@ -67,7 +72,17 @@ type Identity struct {
 // short-lived cookie and redirects the browser to the identity provider.
 // Discovery happens here, on demand, not at startup.
 func (s *Service) Login(w http.ResponseWriter, r *http.Request) error {
-	p, err := s.discover(r.Context())
+	return s.login(w, r, s.client(model.PlaneConsole))
+}
+
+// StaffLogin is Login through the staff surface's OIDC client (staff-activity
+// D3).
+func (s *Service) StaffLogin(w http.ResponseWriter, r *http.Request) error {
+	return s.login(w, r, s.client(model.PlaneStaff))
+}
+
+func (s *Service) login(w http.ResponseWriter, r *http.Request, pc planeClient) error {
+	p, err := s.discoverFor(r.Context(), pc)
 	if err != nil {
 		return err
 	}
@@ -77,9 +92,9 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return fmt.Errorf("oidcauth: encode flow state: %w", err)
 	}
-	http.SetCookie(w, newCookie(flowCookieName, base64.RawURLEncoding.EncodeToString(raw), flowCookieTTL))
+	http.SetCookie(w, newCookie(pc.flowCookie, base64.RawURLEncoding.EncodeToString(raw), flowCookieTTL))
 
-	url := s.oauth2Config(p).AuthCodeURL(fs.State,
+	url := s.oauth2ConfigFor(p, pc).AuthCodeURL(fs.State,
 		oidc.Nonce(fs.Nonce),
 		oauth2.S256ChallengeOption(fs.Verifier),
 	)
@@ -93,10 +108,11 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) error {
 // session and sets its cookie. Every failure returns ErrAuthFailed and leaves
 // no session behind.
 func (s *Service) Callback(w http.ResponseWriter, r *http.Request) error {
+	pc := s.client(model.PlaneConsole)
 	// The flow cookie is single-use whatever happens next.
-	http.SetCookie(w, clearCookie(flowCookieName))
+	http.SetCookie(w, clearCookie(pc.flowCookie))
 
-	id, err := s.verifyCallback(r)
+	id, err := s.verifyCallbackFor(r, pc)
 	if err != nil {
 		return err
 	}
@@ -105,7 +121,33 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	http.SetCookie(w, newCookie(SessionCookieName, sess.ID, time.Until(sess.ExpiresAt)))
+	http.SetCookie(w, newCookie(pc.sessionCookie, sess.ID, time.Until(sess.ExpiresAt)))
+	http.Redirect(w, r, "/", http.StatusFound)
+	return nil
+}
+
+// StaffCallback completes a staff-surface sign-in (staff-activity D3). It
+// differs from Callback in three ways: the identity token must be addressed to
+// the STAFF client, the session row is written with plane 'staff' and carried
+// in its own cookie, and no user row and no personal account are created —
+// signing in to the staff console is not a customer arriving.
+//
+// A person who is not staff still gets a session. Refusing here would land them
+// on an error from the callback URL with no name and no groups shown; the staff
+// console's refusal screen, fed by /api/admin/me, is the diagnosis instead.
+func (s *Service) StaffCallback(w http.ResponseWriter, r *http.Request) error {
+	pc := s.client(model.PlaneStaff)
+	http.SetCookie(w, clearCookie(pc.flowCookie))
+
+	id, err := s.verifyCallbackFor(r, pc)
+	if err != nil {
+		return err
+	}
+	sess := s.newSession(id, pc)
+	if err := store.CreateSession(r.Context(), s.db, sess); err != nil {
+		return err
+	}
+	http.SetCookie(w, newCookie(pc.sessionCookie, sess.ID, time.Until(sess.ExpiresAt)))
 	http.Redirect(w, r, "/", http.StatusFound)
 	return nil
 }
@@ -114,7 +156,11 @@ func (s *Service) Callback(w http.ResponseWriter, r *http.Request) error {
 // the part that can reject. Split out so it is testable without a database
 // and so no code path can create a session before it has returned.
 func (s *Service) verifyCallback(r *http.Request) (*Identity, error) {
-	c, err := r.Cookie(flowCookieName)
+	return s.verifyCallbackFor(r, s.client(model.PlaneConsole))
+}
+
+func (s *Service) verifyCallbackFor(r *http.Request, pc planeClient) (*Identity, error) {
+	c, err := r.Cookie(pc.flowCookie)
 	if err != nil {
 		return nil, fmt.Errorf("%w: no flow cookie", ErrAuthFailed)
 	}
@@ -139,12 +185,12 @@ func (s *Service) verifyCallback(r *http.Request) (*Identity, error) {
 	}
 
 	ctx := r.Context()
-	p, err := s.discover(ctx)
+	p, err := s.discoverFor(ctx, pc)
 	if err != nil {
 		return nil, err
 	}
 
-	tok, err := s.oauth2Config(p).Exchange(ctx, code, oauth2.VerifierOption(fs.Verifier))
+	tok, err := s.oauth2ConfigFor(p, pc).Exchange(ctx, code, oauth2.VerifierOption(fs.Verifier))
 	if err != nil {
 		return nil, fmt.Errorf("%w: code exchange: %v", ErrAuthFailed, err)
 	}
@@ -153,7 +199,7 @@ func (s *Service) verifyCallback(r *http.Request) (*Identity, error) {
 		return nil, fmt.Errorf("%w: response carried no id_token", ErrAuthFailed)
 	}
 
-	idTok, err := s.verifier(p).Verify(ctx, rawID)
+	idTok, err := s.verifier(p, pc.clientID).Verify(ctx, rawID)
 	if err != nil {
 		return nil, fmt.Errorf("%w: id token: %v", ErrAuthFailed, err)
 	}
@@ -221,21 +267,7 @@ func emailClaim(claims map[string]any) string {
 // call the provider on the user's behalf, so there is nothing to spend one on,
 // and storing one would turn this table into a credential store.
 func (s *Service) createSession(ctx context.Context, id *Identity) (*model.Session, error) {
-	now := time.Now().UTC()
-	sess := &model.Session{
-		ID:          randomToken(),
-		Subject:     id.Subject,
-		DisplayName: id.DisplayName,
-		Groups:      model.StringArray(id.Groups),
-		CreatedAt:   now,
-		LastSeenAt:  now,
-		ExpiresAt:   now.Add(s.cfg.SessionMaxLifetime),
-	}
-	// Held for the logout call and nothing else — see model.Session.LogoutHint.
-	if id.RawIDToken != "" {
-		hint := id.RawIDToken
-		sess.LogoutHint = &hint
-	}
+	sess := s.newSession(id, s.client(model.PlaneConsole))
 	// A new session selects nothing, and that is the front door rather than an
 	// edge case (design P19, task 2.2).
 	//
@@ -272,10 +304,38 @@ func (s *Service) createSession(ctx context.Context, id *Identity) (*model.Sessi
 	if _, err := store.EnsurePersonalAccount(ctx, s.db, user); err != nil {
 		return nil, err
 	}
+	// The latest customer sign-in, for the staff People list (staff-activity
+	// D7). Only here: a staff sign-in is not a customer arriving.
+	if err := store.StampSignIn(ctx, s.db, user.ID, sess.CreatedAt); err != nil {
+		return nil, err
+	}
 	if err := store.CreateSession(ctx, s.db, sess); err != nil {
 		return nil, err
 	}
 	return sess, nil
+}
+
+// newSession builds the session row for a verified identity on one plane. No
+// provider token is stored beyond the logout hint: we never call the provider
+// on the user's behalf, so there is nothing to spend one on.
+func (s *Service) newSession(id *Identity, pc planeClient) *model.Session {
+	now := time.Now().UTC()
+	sess := &model.Session{
+		ID:          randomToken(),
+		Subject:     id.Subject,
+		DisplayName: id.DisplayName,
+		Groups:      model.StringArray(id.Groups),
+		CreatedAt:   now,
+		LastSeenAt:  now,
+		ExpiresAt:   now.Add(pc.maxLifetime),
+		Plane:       pc.plane,
+	}
+	// Held for the logout call and nothing else — see model.Session.LogoutHint.
+	if id.RawIDToken != "" {
+		hint := id.RawIDToken
+		sess.LogoutHint = &hint
+	}
+	return sess
 }
 
 // displayName picks the friendliest label the token offers, falling back to

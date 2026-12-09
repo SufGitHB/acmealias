@@ -299,19 +299,33 @@ type Config struct {
 	// which console the embedded web UI serves and which OIDC client a sign-in
 	// uses. Empty means this deployment has no staff surface at all, and
 	// everything answers as the customer plane.
-	StaffHost             string // ACME_STAFF_HOST, e.g. admin.acmealias.com
+	StaffHost string // ACME_STAFF_HOST, e.g. admin.acmealias.com
+	// StaffOIDCIssuer is the staff application's issuer. authentik issues per
+	// application (…/application/o/acmeservice-admin/), so it differs from
+	// OIDCIssuer there; empty means OIDCIssuer, for providers with one issuer.
+	StaffOIDCIssuer       string // ACME_STAFF_OIDC_ISSUER
 	StaffOIDCClientID     string // ACME_STAFF_OIDC_CLIENT_ID
 	StaffOIDCClientSecret string // ACME_STAFF_OIDC_CLIENT_SECRET
 	StaffOIDCRedirectURL  string // ACME_STAFF_OIDC_REDIRECT_URL
+
+	// StaffAdminGroups is who is staff (ACME_STAFF_ADMIN_GROUPS, comma-separated,
+	// default acmealias-admins): a session whose recorded groups name at least
+	// one of these may read the staff API (staff-activity D1). Compared exactly,
+	// after ACME_OIDC_GROUP_PREFIX is stripped; empty means nobody is staff.
+	StaffAdminGroups []string
+
+	// StaffSessionMaxLifetime is the absolute lifetime of a staff-surface
+	// session (ACME_STAFF_SESSION_MAX_LIFETIME, default 2h). Shorter than the
+	// console's, because a staff session reads across every account.
+	StaffSessionMaxLifetime time.Duration
 
 	// There is deliberately no role-group mapping here. ACME_ADMIN_GROUP and its
 	// three siblings named the identity-provider group that granted each of four
 	// global roles; design C10 removed the global roles, so there is nothing for
 	// a group to grant. Authority is a membership row in one account.
 	//
-	// The group CLAIM is still read (OIDCGroupClaim above) and still recorded on
-	// the session and in the audit trail: what the identity provider said about
-	// a person is worth keeping even when nothing is decided from it.
+	// The one thing a group decides is whether a session is staff, and that is
+	// StaffAdminGroups above.
 
 	// Session lifetimes (design D10).
 	SessionIdleTimeout time.Duration // ACME_SESSION_IDLE_TIMEOUT

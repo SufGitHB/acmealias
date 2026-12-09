@@ -35,7 +35,7 @@ type fakeAuth struct {
 	err  error
 }
 
-func (f *fakeAuth) Authenticate(context.Context, *http.Request) (*model.Session, error) {
+func (f *fakeAuth) Authenticate(context.Context, *http.Request, string) (*model.Session, error) {
 	if f.err != nil {
 		return nil, f.err
 	}

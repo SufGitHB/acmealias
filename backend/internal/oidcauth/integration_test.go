@@ -12,6 +12,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"gitlab-mcww-admin.versioncontrol.io/tools/acmeservice/internal/model"
 	"gitlab-mcww-admin.versioncontrol.io/tools/acmeservice/internal/store"
 )
 
@@ -92,7 +93,7 @@ func TestIntegrationSignInSessionLifecycle(t *testing.T) {
 	}
 	assertCookieAttrs(t, sessCookie)
 
-	sess, err := s.Authenticate(ctx, requestWith(rec))
+	sess, err := s.Authenticate(ctx, requestWith(rec), model.PlaneConsole)
 	if err != nil {
 		t.Fatalf("authenticate: %v", err)
 	}
@@ -107,17 +108,17 @@ func TestIntegrationSignInSessionLifecycle(t *testing.T) {
 	if err := store.RevokeSession(ctx, db, sess.ID); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
-	if _, err := s.Authenticate(ctx, requestWith(rec)); !errors.Is(err, ErrSessionInvalid) {
+	if _, err := s.Authenticate(ctx, requestWith(rec), model.PlaneConsole); !errors.Is(err, ErrSessionInvalid) {
 		t.Fatalf("after revocation err = %v, want ErrSessionInvalid", err)
 	}
 
 	// An unknown cookie value is invalid; no cookie at all is simply not signed in.
 	bogus := httptest.NewRequest(http.MethodGet, "/api/v1/me", nil)
 	bogus.AddCookie(newCookie(SessionCookieName, randomToken(), time.Hour))
-	if _, err := s.Authenticate(ctx, bogus); !errors.Is(err, ErrSessionInvalid) {
+	if _, err := s.Authenticate(ctx, bogus, model.PlaneConsole); !errors.Is(err, ErrSessionInvalid) {
 		t.Fatalf("unknown session err = %v, want ErrSessionInvalid", err)
 	}
-	if _, err := s.Authenticate(ctx, httptest.NewRequest(http.MethodGet, "/api/v1/me", nil)); !errors.Is(err, ErrNoSession) {
+	if _, err := s.Authenticate(ctx, httptest.NewRequest(http.MethodGet, "/api/v1/me", nil), model.PlaneConsole); !errors.Is(err, ErrNoSession) {
 		t.Fatalf("no cookie err = %v, want ErrNoSession", err)
 	}
 }
@@ -151,7 +152,7 @@ func TestIntegrationLogoutEndsTheSession(t *testing.T) {
 
 	again := httptest.NewRequest(http.MethodGet, "/api/v1/me", nil)
 	again.AddCookie(newCookie(SessionCookieName, sess.ID, time.Hour))
-	if _, err := s.Authenticate(ctx, again); !errors.Is(err, ErrSessionInvalid) {
+	if _, err := s.Authenticate(ctx, again, model.PlaneConsole); !errors.Is(err, ErrSessionInvalid) {
 		t.Fatalf("after logout err = %v, want ErrSessionInvalid", err)
 	}
 }
@@ -183,7 +184,7 @@ func TestIntegrationIdleAndAbsoluteExpiry(t *testing.T) {
 	if err := db.Exec("update sessions set last_seen_at = ? where id = ?", stale, idleOut.ID).Error; err != nil {
 		t.Fatalf("age session: %v", err)
 	}
-	if _, err := s.Authenticate(ctx, req(idleOut.ID)); !errors.Is(err, ErrSessionInvalid) {
+	if _, err := s.Authenticate(ctx, req(idleOut.ID), model.PlaneConsole); !errors.Is(err, ErrSessionInvalid) {
 		t.Fatalf("idle session err = %v, want ErrSessionInvalid", err)
 	}
 
@@ -195,7 +196,7 @@ func TestIntegrationIdleAndAbsoluteExpiry(t *testing.T) {
 	if err := db.Exec("update sessions set expires_at = ? where id = ?", past, oldOut.ID).Error; err != nil {
 		t.Fatalf("expire session: %v", err)
 	}
-	if _, err := s.Authenticate(ctx, req(oldOut.ID)); !errors.Is(err, ErrSessionInvalid) {
+	if _, err := s.Authenticate(ctx, req(oldOut.ID), model.PlaneConsole); !errors.Is(err, ErrSessionInvalid) {
 		t.Fatalf("expired session err = %v, want ErrSessionInvalid", err)
 	}
 }

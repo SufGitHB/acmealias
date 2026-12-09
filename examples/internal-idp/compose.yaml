@@ -170,9 +170,12 @@ services:
       # The staff console. Empty STAFF_HOST means there is none, and every
       # hostname answers as the customer console.
       ACME_STAFF_HOST: ${STAFF_HOST:-}
+      # authentik issues per application: the staff client's issuer is its own.
+      ACME_STAFF_OIDC_ISSUER: https://${AUTH_HOST}/application/o/acmeservice-admin/
       ACME_STAFF_OIDC_CLIENT_ID: ${STAFF_OIDC_CLIENT_ID:-acmeservice-admin}
       ACME_STAFF_OIDC_CLIENT_SECRET: ${STAFF_OIDC_CLIENT_SECRET}
       ACME_STAFF_OIDC_REDIRECT_URL: ${STAFF_HOST:+https://${STAFF_HOST}/api/admin/auth/callback}
+      ACME_STAFF_ADMIN_GROUPS: ${STAFF_ADMIN_GROUPS:-acmealias-admins}
 
       # Whose X-Forwarded-For is believed. Your proxy reaches us through this
       # network's gateway, so this is the narrowest range that works without

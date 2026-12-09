@@ -111,11 +111,13 @@ func (databaseBlock) Defaults() map[string]any {
 // prefixes that happened to rhyme (G7, task 2.2). Sharing the type is what
 // makes the claim structural: a field added here appears on both surfaces.
 //
-// The staff plane binds three of these six today — client id, secret and
-// redirect URL — because it shares the console's issuer and group mapping.
-// The other three exist on staff.oidc and are read by nothing; setting one is
-// not an error, it simply has no consumer, and G5's "rename nothing" is why
-// this change does not invent the variables that would give them one.
+// The staff plane binds four of these six — issuer, client id, secret and
+// redirect URL — and shares the console's group mapping. The issuer is bound
+// because authentik gives every application its own issuer
+// (…/application/o/<slug>/), so a staff token's `iss` is not the console's;
+// empty means "the console's issuer", which is right for a provider with one
+// issuer per realm (staff-activity). The other two exist on staff.oidc and are
+// read by nothing; setting one is not an error, it simply has no consumer.
 type OIDCClient struct {
 	Issuer       string `koanf:"issuer"`
 	ClientID     string `koanf:"client_id"`
@@ -160,8 +162,27 @@ func (oidcBlock) Defaults() map[string]any {
 }
 
 type staffBlock struct {
-	Host string     `koanf:"host"`
+	Host string `koanf:"host"`
+
+	// AdminGroups is who is staff (staff-activity D1): a session whose recorded
+	// groups claim names at least one of these may read the staff API. One list,
+	// one tier. Empty means nobody is staff.
+	AdminGroups []string `koanf:"admin_groups"`
+
+	// SessionMaxLifetime is the absolute lifetime of a staff-surface session.
+	// Shorter than the console's by default: a staff session reads every
+	// account, so an unattended browser should stop being one sooner. The idle
+	// timeout is the console's (oidc.session_idle_timeout).
+	SessionMaxLifetime time.Duration `koanf:"session_max_lifetime"`
+
 	OIDC OIDCClient `koanf:"oidc"`
+}
+
+func (staffBlock) Defaults() map[string]any {
+	return map[string]any{
+		"admin_groups":         []string{"acmealias-admins"},
+		"session_max_lifetime": 2 * time.Hour,
+	}
 }
 
 type challengeBlock struct {
@@ -434,9 +455,13 @@ func (f fileConfig) toConfig() Config {
 		PostLogoutRedirectURL: f.OIDC.PostLogoutRedirectURL,
 
 		StaffHost:             f.Staff.Host,
+		StaffOIDCIssuer:       f.Staff.OIDC.Issuer,
 		StaffOIDCClientID:     f.Staff.OIDC.ClientID,
 		StaffOIDCClientSecret: f.Staff.OIDC.ClientSecret,
 		StaffOIDCRedirectURL:  f.Staff.OIDC.RedirectURL,
+		StaffAdminGroups:      f.Staff.AdminGroups,
+
+		StaffSessionMaxLifetime: f.Staff.SessionMaxLifetime,
 
 		SessionIdleTimeout: f.OIDC.SessionIdleTimeout,
 		SessionMaxLifetime: f.OIDC.SessionMaxLifetime,
@@ -520,9 +545,12 @@ var envBindings = []envBinding{
 	{"ACME_SESSION_MAX_LIFETIME", "oidc.session_max_lifetime", kindDuration},
 
 	{"ACME_STAFF_HOST", "staff.host", kindString},
+	{"ACME_STAFF_OIDC_ISSUER", "staff.oidc.issuer", kindString},
 	{"ACME_STAFF_OIDC_CLIENT_ID", "staff.oidc.client_id", kindString},
 	{"ACME_STAFF_OIDC_CLIENT_SECRET", "staff.oidc.client_secret", kindString},
 	{"ACME_STAFF_OIDC_REDIRECT_URL", "staff.oidc.redirect_url", kindString},
+	{"ACME_STAFF_ADMIN_GROUPS", "staff.admin_groups", kindList},
+	{"ACME_STAFF_SESSION_MAX_LIFETIME", "staff.session_max_lifetime", kindDuration},
 
 	{"ACME_CHALLENGE_TTL", "challenge.ttl", kindDuration},
 	{"ACME_CHALLENGE_LIFETIME", "challenge.lifetime", kindDuration},

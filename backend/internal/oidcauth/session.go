@@ -19,6 +19,12 @@ import (
 // which is the whole reason sessions are not a self-contained signed cookie.
 const SessionCookieName = "acme_session"
 
+// StaffSessionCookieName carries a staff-surface session (staff-activity D3).
+// Cookies are host-only, so it lives on the staff host alone; a distinct name
+// besides means that even a deployment serving both surfaces from one host
+// behind a proxy never confuses the two.
+const StaffSessionCookieName = "acme_staff_session"
+
 // touchInterval is how stale last_seen_at may get before Authenticate writes
 // it back.
 //
@@ -36,14 +42,20 @@ var ErrNoSession = errors.New("oidcauth: no session")
 // lifetime. All four are the same thing to the caller: unauthenticated.
 var ErrSessionInvalid = errors.New("oidcauth: session invalid")
 
-// Authenticate resolves the session cookie on a request. It returns
+// Authenticate resolves the session cookie of one plane on a request —
+// model.PlaneConsole for /api/v1, model.PlaneStaff for /api/admin. It returns
 // ErrNoSession or ErrSessionInvalid when the request is unauthenticated; the
 // caller answers 401 and points at the login URL.
 //
+// A session minted by the OTHER plane is invalid here, whichever cookie it
+// arrived in (staff-activity D3): a staff session cannot call the customer API,
+// and a customer session cannot call the staff API.
+//
 // Both timeouts are enforced here, on every request, so revocation and expiry
 // take effect on the next request rather than at some sweep interval.
-func (s *Service) Authenticate(ctx context.Context, r *http.Request) (*model.Session, error) {
-	c, err := r.Cookie(SessionCookieName)
+func (s *Service) Authenticate(ctx context.Context, r *http.Request, plane string) (*model.Session, error) {
+	pc := s.client(plane)
+	c, err := r.Cookie(pc.sessionCookie)
 	if err != nil || c.Value == "" {
 		return nil, ErrNoSession
 	}
@@ -51,6 +63,9 @@ func (s *Service) Authenticate(ctx context.Context, r *http.Request) (*model.Ses
 	sess, err := store.FindSession(ctx, s.db, c.Value)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrSessionInvalid, err)
+	}
+	if sessionPlane(sess) != pc.plane {
+		return nil, fmt.Errorf("%w: a %s session presented to the %s surface", ErrSessionInvalid, sessionPlane(sess), pc.plane)
 	}
 
 	now := time.Now().UTC()
@@ -65,6 +80,15 @@ func (s *Service) Authenticate(ctx context.Context, r *http.Request) (*model.Ses
 		sess.LastSeenAt = now
 	}
 	return sess, nil
+}
+
+// sessionPlane reads a row's plane, treating an empty value as the console's —
+// which is what the column's default makes every pre-existing row.
+func sessionPlane(sess *model.Session) string {
+	if sess.Plane == "" {
+		return model.PlaneConsole
+	}
+	return sess.Plane
 }
 
 // checkSession is the whole validity rule, as a pure function: revoked, past
@@ -97,21 +121,35 @@ func checkSession(sess *model.Session, idle time.Duration, now time.Time) error 
 // end_session_endpoint, when discovery fails, and when no post-logout redirect
 // URL is configured — see EndSessionURL.
 func (s *Service) Logout(ctx context.Context, w http.ResponseWriter, r *http.Request) (string, error) {
-	http.SetCookie(w, clearCookie(SessionCookieName))
+	return s.logout(ctx, w, r, s.client(model.PlaneConsole))
+}
+
+// StaffLogout is Logout for the staff surface: it ends the session in the staff
+// cookie, and asks the provider to end its own through the staff client.
+func (s *Service) StaffLogout(ctx context.Context, w http.ResponseWriter, r *http.Request) (string, error) {
+	return s.logout(ctx, w, r, s.client(model.PlaneStaff))
+}
+
+func (s *Service) logout(ctx context.Context, w http.ResponseWriter, r *http.Request, pc planeClient) (string, error) {
+	http.SetCookie(w, clearCookie(pc.sessionCookie))
 
 	// Read the hint BEFORE revoking: the row survives revocation, but taking it
 	// first keeps "what this session is for" and "this session is over" in the
 	// order a reader expects, and means a failure to revoke cannot leave a
 	// consumed hint behind.
 	var hint string
-	c, err := r.Cookie(SessionCookieName)
+	c, err := r.Cookie(pc.sessionCookie)
 	if err == nil && c.Value != "" {
-		hint, _ = store.TakeLogoutHint(ctx, s.db, c.Value)
-		if err := store.RevokeSession(ctx, s.db, c.Value); err != nil {
-			return "", err
+		// Only a session of this plane is ended here. A cookie value of the
+		// other plane is not ours to revoke through this route.
+		if sess, err := store.FindSession(ctx, s.db, c.Value); err == nil && sessionPlane(sess) == pc.plane {
+			hint, _ = store.TakeLogoutHint(ctx, s.db, c.Value)
+			if err := store.RevokeSession(ctx, s.db, c.Value); err != nil {
+				return "", err
+			}
 		}
 	}
-	return s.EndSessionURL(ctx, hint), nil
+	return s.endSessionURL(ctx, hint, pc), nil
 }
 
 // EndSessionURL builds the RP-initiated logout request (OpenID Connect RP-
@@ -149,10 +187,17 @@ func (s *Service) Logout(ctx context.Context, w http.ResponseWriter, r *http.Req
 // by the time this is called, and failing the request would report a sign-out
 // that DID happen as one that did not.
 func (s *Service) EndSessionURL(ctx context.Context, idTokenHint string) string {
+	return s.endSessionURL(ctx, idTokenHint, s.client(model.PlaneConsole))
+}
+
+// endSessionURL builds the logout request at the plane's own provider, naming
+// the plane's client: with authentik each application has its own end-session
+// endpoint.
+func (s *Service) endSessionURL(ctx context.Context, idTokenHint string, pc planeClient) string {
 	if s.cfg.PostLogoutRedirectURL == "" {
 		return ""
 	}
-	p, err := s.discover(ctx)
+	p, err := s.discoverFor(ctx, pc)
 	if err != nil {
 		return ""
 	}
@@ -166,7 +211,7 @@ func (s *Service) EndSessionURL(ctx context.Context, idTokenHint string) string 
 	}
 	q := u.Query()
 	q.Set("post_logout_redirect_uri", s.cfg.PostLogoutRedirectURL)
-	q.Set("client_id", s.cfg.OIDCClientID)
+	q.Set("client_id", pc.clientID)
 	if idTokenHint != "" {
 		q.Set("id_token_hint", idTokenHint)
 	}

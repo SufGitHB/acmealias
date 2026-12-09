@@ -41,8 +41,8 @@ http:
       tls: *acme-tls
       service: acme-app
 
-    # The staff console. The service serves it under /api/admin and the
-    # identity provider only advertises it to the acme-admin group; restricting
+    # The staff console. The service serves it under /api/admin, signs staff in
+    # through their own authentik application and admits only acmealias-admins; restricting
     # it further at the ingress is `public-edition` U7 and is not done here yet.
     acme-admin:
       rule: Host(`admin.acmealias.com`)

@@ -85,6 +85,7 @@ func (r *Role) BeforeCreate(*gorm.DB) error                 { ensureID(&r.ID); r
 func (m *AccountMember) BeforeCreate(*gorm.DB) error        { ensureID(&m.ID); return nil }
 func (g *RoleGrant) BeforeCreate(*gorm.DB) error            { ensureID(&g.ID); return nil }
 func (g *APIKeyGrant) BeforeCreate(*gorm.DB) error          { ensureID(&g.ID); return nil }
+func (r *StaffRead) BeforeCreate(*gorm.DB) error            { ensureID(&r.ID); return nil }
 func (o *CertificateObservation) BeforeCreate(*gorm.DB) error {
 	ensureID(&o.ID)
 	return nil
@@ -130,7 +131,7 @@ func Models() []any {
 		&Project{}, &LBNode{}, &Alias{}, &Domain{},
 		&APIKey{}, &APIKeyGrant{}, &APIKeyNetwork{}, &Challenge{}, &Session{},
 		&AuditEntry{}, &ChallengeInteraction{}, &ProjectDailyStat{},
-		&CertificateObservation{},
+		&CertificateObservation{}, &StaffRead{},
 	}
 }
 
@@ -195,6 +196,10 @@ type User struct {
 	Email       *string
 	DisplayName string `gorm:"column:display_name"`
 	CreatedAt   time.Time
+	// LastSignedInAt is the person's latest sign-in to the CUSTOMER console
+	// (staff-activity D7). Nil for anybody who has not signed in since the
+	// column was added. A staff-surface sign-in does not touch it.
+	LastSignedInAt *time.Time `gorm:"column:last_signed_in_at"`
 }
 
 func (User) TableName() string { return "users" }
@@ -678,9 +683,41 @@ type Session struct {
 	// so a session that has signed out holds nothing, and it is never
 	// serialized into any response.
 	LogoutHint *string `gorm:"column:logout_hint"`
+	// Plane is which surface minted the session: PlaneConsole or PlaneStaff
+	// (staff-activity D3). A session is accepted only by its own plane, so a
+	// staff session cannot call /api/v1 and a console session cannot call
+	// /api/admin, even with a cookie value copied by hand.
+	Plane string `gorm:"column:plane;default:console"`
 }
 
+// The two planes a session can belong to; the column's check constraint is the
+// other half of this list.
+const (
+	PlaneConsole = "console"
+	PlaneStaff   = "staff"
+)
+
 func (Session) TableName() string { return "sessions" }
+
+// StaffRead is one staff data request (staff-activity D8): who looked, at which
+// view, with which parameters, about which account or person, and how many rows
+// came back. Append-only, like AuditEntry, and deliberately NOT an audit entry:
+// it is not a change and belongs to no account.
+type StaffRead struct {
+	ID              ID `gorm:"primaryKey"`
+	OccurredAt      time.Time
+	ActorSubject    string
+	ActorName       string
+	ActorGroups     StringArray     `gorm:"type:text[]"`
+	View            string          `gorm:"column:view"`
+	Params          json.RawMessage `gorm:"type:jsonb"`
+	TargetAccountID *ID             `gorm:"column:target_account_id"`
+	TargetUserID    *ID             `gorm:"column:target_user_id"`
+	ResultCount     int             `gorm:"column:result_count"`
+	RequestID       *string         `gorm:"column:request_id"`
+}
+
+func (StaffRead) TableName() string { return "staff_reads" }
 
 // AuditEntry is append-only. ObjectLabel and ProjectID are denormalized on purpose
 // so an entry stays readable after the object it describes is deleted.

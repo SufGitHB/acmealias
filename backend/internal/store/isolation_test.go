@@ -26,6 +26,8 @@ import (
 // Scope, each because it reads across accounts by construction. The list is the
 // point of this test: it should be short, and adding to it should be a decision
 // somebody makes on purpose rather than an omission nobody notices.
+const staffWhy = "the staff console reads across every account by design (staff-activity D6), only behind the staff guard"
+
 var crossAccountReaders = map[string]string{
 	"ListAllAliases":               "the nameserver answers for every account from one process",
 	"ActiveByAlias":                "the zone view is fleet-wide, not per tenant",
@@ -46,21 +48,44 @@ var crossAccountReaders = map[string]string{
 	"CloseInteraction":             "written on the withdraw path from an alias already resolved under a scope",
 	"AppendAuditEntry":             "the entry carries its own account and is written inside the caller's transaction",
 	"CrossAccount":                 "the escape itself",
-	"MembershipsFor":               "resolves which account a person may act in, before any scope exists",
-	"AccountsForUser":              "which accounts a person can reach cannot be answered from inside one",
-	"FindOrCreateUser":             "a user is global (design P18) and exists before belonging to any account",
-	"GetAccount":                   "reads the account a scope names, which a scope cannot confine",
-	"CreateAccountWithOwner":       "runs before the account it creates exists",
-	"IsMember":                     "answers may-this-person-act-here, which is the question a scope would beg",
-	"EnsurePersonalAccount":        "materializes the account a scope would have to name; it runs at sign-in, before one exists",
-	"Credit":                       "reachable in an account no scope-taking route will serve — its owner has to be able to pay for it (design C4)",
-	"AccountForSelection":          "reads the account a scope is about to be BUILT from; it is the producer, so it cannot take one",
-	"DueDelegations":               "the activation worker runs on a ticker with no session, and a delegation is due or not regardless of whose it is",
-	"RecordDelegationSeen":         recordDelegationWhy,
-	"RecordDelegationMissing":      recordDelegationWhy,
-	"DueObservations":              "the observation worker runs on a ticker with no session, and a domain is due a handshake or not regardless of whose it is",
-	"RecordObservation":            "the same worker, appending the row it was just handed; the composite foreign keys are what confine it — an observation naming a domain of one account while claiming another references rows that do not exist",
-	"AccountOwnedBy":               "checkout's producer: it asks 'the account with this id that this person owns' before any scope exists, and answers not-found for every other case so the route is not an existence oracle",
+	"StampSignIn":                  "a user is global (design P18); it stamps the person's own row at sign-in, before any scope exists",
+
+	// The staff console reads every account by construction (staff-activity
+	// D6); each of these runs inside CrossAccount and is reached only through
+	// the staff guard on /api/admin.
+	"StaffDomains":            staffWhy,
+	"StaffDomainStates":       staffWhy,
+	"StaffDomain":             staffWhy,
+	"StaffDomainsSeries":      staffWhy,
+	"StaffDomainPublications": staffWhy,
+	"StaffAccounts":           staffWhy,
+	"StaffAccount":            staffWhy,
+	"StaffAccountMembers":     staffWhy,
+	"StaffAccountsExtras":     staffWhy,
+	"StaffAccountsUnfiltered": staffWhy,
+	"StaffUsers":              staffWhy,
+	"StaffUser":               staffWhy,
+	"StaffUserAccounts":       staffWhy,
+	"StaffUsersSeries":        staffWhy,
+	"StaffUsersUnfiltered":    staffWhy,
+	"StaffChanges":            staffWhy,
+	"StaffReads":              "the staff log belongs to no account (staff-activity D8)",
+	"RecordStaffRead":         "the staff log belongs to no account (staff-activity D8); written in the same transaction as the read it records",
+	"MembershipsFor":          "resolves which account a person may act in, before any scope exists",
+	"AccountsForUser":         "which accounts a person can reach cannot be answered from inside one",
+	"FindOrCreateUser":        "a user is global (design P18) and exists before belonging to any account",
+	"GetAccount":              "reads the account a scope names, which a scope cannot confine",
+	"CreateAccountWithOwner":  "runs before the account it creates exists",
+	"IsMember":                "answers may-this-person-act-here, which is the question a scope would beg",
+	"EnsurePersonalAccount":   "materializes the account a scope would have to name; it runs at sign-in, before one exists",
+	"Credit":                  "reachable in an account no scope-taking route will serve — its owner has to be able to pay for it (design C4)",
+	"AccountForSelection":     "reads the account a scope is about to be BUILT from; it is the producer, so it cannot take one",
+	"DueDelegations":          "the activation worker runs on a ticker with no session, and a delegation is due or not regardless of whose it is",
+	"RecordDelegationSeen":    recordDelegationWhy,
+	"RecordDelegationMissing": recordDelegationWhy,
+	"DueObservations":         "the observation worker runs on a ticker with no session, and a domain is due a handshake or not regardless of whose it is",
+	"RecordObservation":       "the same worker, appending the row it was just handed; the composite foreign keys are what confine it — an observation naming a domain of one account while claiming another references rows that do not exist",
+	"AccountOwnedBy":          "checkout's producer: it asks 'the account with this id that this person owns' before any scope exists, and answers not-found for every other case so the route is not an existence oracle",
 
 	// The four invitation functions, and they are all here for one reason: an
 	// invitee is NOT A MEMBER of the account they are joining. That is the

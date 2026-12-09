@@ -154,7 +154,17 @@ oidc:
 # everything answers as the customer plane.
 staff:
   host: '${ACME_STAFF_HOST:}'
+  # Identity-provider groups whose members are staff (comma-separated). A session
+  # is staff when the groups claim it signed in with names one of these; empty
+  # means nobody is.
+  admin_groups: '${ACME_STAFF_ADMIN_GROUPS:acmealias-admins}'
+  # A staff session lives shorter than a console session: it reads every account.
+  session_max_lifetime: '${ACME_STAFF_SESSION_MAX_LIFETIME:2h}'
   oidc:
+    # authentik gives each application its own issuer, so the staff client's is
+    # not the console's: …/application/o/acmeservice-admin/. Empty means the
+    # console's issuer, for a provider with one issuer per realm.
+    issuer:        '${ACME_STAFF_OIDC_ISSUER:}'
     client_id:     '${ACME_STAFF_OIDC_CLIENT_ID:}'
     client_secret: '${ACME_STAFF_OIDC_CLIENT_SECRET}'  # secret: no fallback
     redirect_url:  '${ACME_STAFF_OIDC_REDIRECT_URL:}'

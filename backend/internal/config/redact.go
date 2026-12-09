@@ -51,6 +51,11 @@ func (c Config) LogValue() slog.Value {
 		slog.String("post_logout_redirect_url", c.PostLogoutRedirectURL),
 		slog.Duration("session_idle_timeout", c.SessionIdleTimeout),
 		slog.Duration("session_max_lifetime", c.SessionMaxLifetime),
+		// The staff host and redirect URL stay out on purpose: this rendering is
+		// also GET /api/v1/accounts/:id/config, readable by customers, and the
+		// staff console's address is told only to staff (staff-activity D4).
+		slog.Any("staff_admin_groups", c.StaffAdminGroups),
+		slog.Duration("staff_session_max_lifetime", c.StaffSessionMaxLifetime),
 		slog.Any("caa_issuers", c.CAAIssuers),
 		slog.String("mail_from", c.MailFrom),
 		slog.String("mail_sender", c.MailSender),

@@ -62,6 +62,11 @@ type AdminOptions struct {
 	// Auth serves the sign-in routes and supplies the CSRF middleware.
 	Auth ConsoleAuth
 
+	// Staff serves the staff surface's sign-in routes (staff-activity D3). nil
+	// leaves every /api/admin path answering 404, which is also what happens
+	// on every host but Config.StaffHost.
+	Staff StaffAuth
+
 	// View is the in-memory zone view. When set, it is refreshed after an
 	// alias appears or disappears, so a newly onboarded domain answers
 	// without waiting for the periodic reload. nil skips that.
@@ -383,15 +388,9 @@ func RegisterAdmin(e *echo.Echo, o AdminOptions) error {
 	// /api/admin/** is the staff plane's tree: unversioned, undocumented, and
 	// deliberately a SEPARATE tree rather than a prefix inside the public one.
 	// That separation is the point — it keeps a staff-only operation from being
-	// one forgotten annotation away from appearing in a public schema.
-	//
-	// It is empty until `staff-plane` fills it, and answers 404 rather than
-	// nothing at all so that a caller learns the surface exists and their path
-	// does not.
-	e.Any("/api/admin/*", func(c echo.Context) error {
-		return echo.NewHTTPError(http.StatusNotFound,
-			"no such staff endpoint: "+c.Request().URL.Path)
-	})
+	// one forgotten annotation away from appearing in a public schema. What
+	// lives there, and the rules it answers by, are in staff.go.
+	a.registerStaff(e)
 
 	e.Any("/api/*", func(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusNotFound, "no such management endpoint: "+c.Request().URL.Path)

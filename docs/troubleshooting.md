@@ -52,6 +52,8 @@ curl -si -u "k_7f3a91c4:$ACME_KEY" -X POST https://acme-api.cloudpowered.service
 | A value appears in Live challenges and never disappears | [Validation failed after publish](#value-stuck-in-live-challenges) — the interesting logs are Traefik-side, not ours. |
 | CA reports no TXT record, but our logs show a successful publish | [`LEGO_DISABLE_CNAME_SUPPORT` is set](#ca-sees-no-txt-record-despite-a-logged-successful-publish), or the customer's CNAME points at the wrong alias. |
 | Console: signed in, but [no account to select](#console-signed-in-but-there-is-nothing-to-work-in) | The person is not a member of any account. Groups no longer grant anything; somebody has to add them. |
+| Staff console: "Not a staff account" | The [groups the session signed in with name no staff group](#staff-console-not-a-staff-account) — compare the two rows of pills on the screen. |
+| Staff console: the identity provider refuses the sign-in | The person is not in the group the staff application is bound to — [`acmealias-admins`](#staff-console-not-a-staff-account) since the staff activity release. |
 | Somebody never received a message we can see we sent | [The message was filed as spam, not bounced](#mail-that-is-sent-but-never-arrives) — usually SPF/DKIM alignment, occasionally no relay configured at all. |
 | Service refuses to start | Configuration [validation names the offending setting](#service-refuses-to-start); the special case is an API key with a CIDR restriction while `ACME_TRUSTED_PROXY_CIDRS` is empty — it fails closed on purpose. |
 
@@ -220,6 +222,27 @@ no longer seeds one. Create the first from the command line; see
 
 A person must have signed in at least once before they can be added, because that is when the
 service first learns their subject exists.
+
+### Staff console: not a staff account
+
+The staff console (on `ACME_STAFF_HOST`) shows a refusal with the name you signed in as, the
+groups the identity provider sent, and the groups staff access needs. It is the whole diagnosis;
+compare the two rows:
+
+- **The group you expect is missing from what was sent.** The identity provider did not put it in
+  the groups claim: the person is not in the group, or the claim is not mapped onto the staff
+  application's provider (authentik: the `groups` scope mapping on `acmeservice-admin`). Group
+  changes reach the service at the next sign-in, so sign out and in again after changing them.
+- **It was sent with a different spelling.** Comparison is exact and case-sensitive, after
+  `ACME_OIDC_GROUP_PREFIX` is stripped. A Keycloak full path `/acme/acmealias-admins` needs the
+  prefix `/acme/`; with no prefix it arrives as `/acme/acmealias-admins` and does not match.
+- **"Needs" is empty.** `ACME_STAFF_ADMIN_GROUPS` is set to nothing, so nobody is staff; the
+  service logs a warning saying so at start-up.
+
+If the identity provider refuses the sign-in before the service is reached, the person is not in
+the group the staff application is bound to. Since the staff activity release that is
+`acmealias-admins`, not `acme-admin`: existing deployments must move their operators into it (see
+[install & configure, upgrades](installation.md#upgrades)).
 
 ### Mail that is sent but never arrives
 

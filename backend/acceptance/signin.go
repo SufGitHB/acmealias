@@ -282,48 +282,9 @@ func signIn(user, password string) (*session, error) {
 	jar := newLaxJar()
 	client := &http.Client{Jar: jar, Timeout: 30 * time.Second}
 
-	resp, err := client.Get(consoleURL + "/api/v1/auth/login")
+	landed, err := walkSignIn(client, consoleURL+"/api/v1/auth/login", user, password)
 	if err != nil {
-		return nil, fmt.Errorf("login redirect: %w", err)
-	}
-	io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20)) //nolint:errcheck // draining
-	resp.Body.Close()
-
-	// Where the redirect chain stopped. Go follows 302s, so this is the flow page
-	// the browser would be looking at.
-	landed := resp.Request.URL
-	if !strings.Contains(landed.Path, flowPathMarker) {
-		return nil, fmt.Errorf("expected to land on an authentik flow, got %s (status %d)", landed, resp.StatusCode)
-	}
-
-	// Only the FIRST flow is answered with credentials. Everything after it —
-	// consent, and anything a future blueprint adds — is walked with an empty
-	// body, which is what the browser sends for a stage that needs no input.
-	payload := map[string]string{"uid_field": user, "password": password}
-	for hop := 0; hop < 8; hop++ {
-		if !strings.Contains(landed.Path, flowPathMarker) {
-			break // no longer in a flow: this is the callback, and we are done
-		}
-		step, err := executeFlow(client, landed, payload)
-		if err != nil {
-			return nil, err
-		}
-		payload = nil
-
-		next, err := landed.Parse(step.To)
-		if err != nil {
-			return nil, fmt.Errorf("flow redirect %q: %w", step.To, err)
-		}
-		r, err := client.Get(next.String())
-		if err != nil {
-			return nil, fmt.Errorf("following the flow to %s: %w", next, err)
-		}
-		io.Copy(io.Discard, io.LimitReader(r.Body, 1<<20)) //nolint:errcheck // draining
-		r.Body.Close()
-		landed = r.Request.URL
-	}
-	if strings.Contains(landed.Path, flowPathMarker) {
-		return nil, fmt.Errorf("still walking flows after 8 hops, last at %s — a stage is asking for something this suite does not answer", landed)
+		return nil, err
 	}
 
 	if !jar.has("console.localhost", oidcauth.SessionCookieName) {
@@ -374,6 +335,57 @@ func signIn(user, password string) (*session, error) {
 	}
 	s.subject = me.Subject
 	return s, nil
+}
+
+// walkSignIn starts a sign-in at login and walks authentik's flows as user
+// until the browser would have left them — at our callback, normally. It is the
+// part of signIn that is the same for the console and the staff surface; see
+// signIn for why it is a walk and not a form post.
+func walkSignIn(client *http.Client, login, user, password string) (*url.URL, error) {
+	resp, err := client.Get(login)
+	if err != nil {
+		return nil, fmt.Errorf("login redirect: %w", err)
+	}
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20)) //nolint:errcheck // draining
+	resp.Body.Close()
+
+	// Where the redirect chain stopped. Go follows 302s, so this is the flow page
+	// the browser would be looking at.
+	landed := resp.Request.URL
+	if !strings.Contains(landed.Path, flowPathMarker) {
+		return nil, fmt.Errorf("expected to land on an authentik flow, got %s (status %d)", landed, resp.StatusCode)
+	}
+
+	// Only the FIRST flow is answered with credentials. Everything after it —
+	// consent, and anything a future blueprint adds — is walked with an empty
+	// body, which is what the browser sends for a stage that needs no input.
+	payload := map[string]string{"uid_field": user, "password": password}
+	for hop := 0; hop < 8; hop++ {
+		if !strings.Contains(landed.Path, flowPathMarker) {
+			break // no longer in a flow: this is the callback, and we are done
+		}
+		step, err := executeFlow(client, landed, payload)
+		if err != nil {
+			return nil, err
+		}
+		payload = nil
+
+		next, err := landed.Parse(step.To)
+		if err != nil {
+			return nil, fmt.Errorf("flow redirect %q: %w", step.To, err)
+		}
+		r, err := client.Get(next.String())
+		if err != nil {
+			return nil, fmt.Errorf("following the flow to %s: %w", next, err)
+		}
+		io.Copy(io.Discard, io.LimitReader(r.Body, 1<<20)) //nolint:errcheck // draining
+		r.Body.Close()
+		landed = r.Request.URL
+	}
+	if strings.Contains(landed.Path, flowPathMarker) {
+		return nil, fmt.Errorf("still walking flows after 8 hops, last at %s — a stage is asking for something this suite does not answer", landed)
+	}
+	return landed, nil
 }
 
 // do issues one management API call and returns its status and body. body, when

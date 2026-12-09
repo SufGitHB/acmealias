@@ -207,6 +207,7 @@ table challenge_interactions
   column value_digest text not null
   column withdrawn_at timestamp with time zone null
   constraint challenge_interactions_pkey primary key (id)
+  index challenge_interactions_alias_published_idx CREATE INDEX challenge_interactions_alias_published_idx ON challenge_interactions USING btree (alias_id, published_at DESC)
   index challenge_interactions_live_idx CREATE INDEX challenge_interactions_live_idx ON challenge_interactions USING btree (alias_id, value_digest) WHERE (withdrawn_at IS NULL)
   index challenge_interactions_pkey CREATE UNIQUE INDEX challenge_interactions_pkey ON challenge_interactions USING btree (id)
   index challenge_interactions_project_published_idx CREATE INDEX challenge_interactions_project_published_idx ON challenge_interactions USING btree (project_id, published_at DESC)
@@ -375,6 +376,7 @@ table roles
   rls enabled=true forced=true
 
 table sessions
+  check sessions_plane_check CHECK ((plane = ANY (ARRAY['console'::text, 'staff'::text])))
   column created_at timestamp with time zone not null default now()
   column display_name text not null
   column expires_at timestamp with time zone not null
@@ -382,10 +384,12 @@ table sessions
   column id text not null
   column last_seen_at timestamp with time zone not null default now()
   column logout_hint text null
+  column plane text not null default 'console'::text
   column revoked_at timestamp with time zone null
   column selected_account_id uuid null
   column subject text not null
   constraint sessions_pkey primary key (id)
+  constraint sessions_plane_check check ()
   constraint sessions_selected_account_id_fkey foreign key (selected_account_id)
   index sessions_expires_at_idx CREATE INDEX sessions_expires_at_idx ON sessions USING btree (expires_at)
   index sessions_pkey CREATE UNIQUE INDEX sessions_pkey ON sessions USING btree (id)
@@ -393,11 +397,31 @@ table sessions
   index sessions_subject_idx CREATE INDEX sessions_subject_idx ON sessions USING btree (subject)
   rls enabled=false forced=false
 
+table staff_reads
+  column actor_groups ARRAY not null
+  column actor_name text not null
+  column actor_subject text not null
+  column id uuid not null default uuidv7()
+  column occurred_at timestamp with time zone not null default now()
+  column params jsonb not null
+  column request_id text null
+  column result_count integer not null
+  column target_account_id uuid null
+  column target_user_id uuid null
+  column view text not null
+  constraint staff_reads_pkey primary key (id)
+  index staff_reads_actor_idx CREATE INDEX staff_reads_actor_idx ON staff_reads USING btree (actor_subject, occurred_at DESC)
+  index staff_reads_occurred_at_idx CREATE INDEX staff_reads_occurred_at_idx ON staff_reads USING btree (occurred_at DESC)
+  index staff_reads_pkey CREATE UNIQUE INDEX staff_reads_pkey ON staff_reads USING btree (id)
+  rls enabled=false forced=false
+  trigger staff_reads_no_rewrite CREATE TRIGGER staff_reads_no_rewrite BEFORE DELETE OR UPDATE OR TRUNCATE ON staff_reads FOR EACH STATEMENT EXECUTE FUNCTION staff_reads_append_only()
+
 table users
   column created_at timestamp with time zone not null default now()
   column display_name text not null default ''::text
   column email text null
   column id uuid not null default uuidv7()
+  column last_signed_in_at timestamp with time zone null
   column subject text not null
   constraint users_pkey primary key (id)
   constraint users_subject_key unique (subject)
@@ -461,6 +485,17 @@ function legacy_uuid
   AS $function$
     select case when n is null then null
       else ('00000000-0000-7000-8000-' || lpad(to_hex(n), 12, '0'))::uuid end;
+  $function$
+
+function staff_reads_append_only
+  CREATE OR REPLACE FUNCTION staff_reads_append_only()
+   RETURNS trigger
+   LANGUAGE plpgsql
+  AS $function$
+  begin
+    raise exception 'staff_reads is append-only: % is not permitted', tg_op
+      using errcode = 'insufficient_privilege';
+  end
   $function$
 
 function uuidv7

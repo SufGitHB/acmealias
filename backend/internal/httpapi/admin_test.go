@@ -44,13 +44,17 @@ import (
 // meaningful rather than a test of a map.
 type testAuth struct{ db *gorm.DB }
 
-func (t *testAuth) Authenticate(ctx context.Context, r *http.Request) (*model.Session, error) {
+func (t *testAuth) Authenticate(ctx context.Context, r *http.Request, plane string) (*model.Session, error) {
 	id := r.Header.Get("X-Test-Session")
 	if id == "" {
 		return nil, oidcauth.ErrNoSession
 	}
 	s, err := store.FindSession(ctx, t.db, id)
 	if err != nil {
+		return nil, oidcauth.ErrSessionInvalid
+	}
+	// The plane rule oidcauth.Authenticate applies (staff-activity D3).
+	if p := s.Plane; p != plane && !(p == "" && plane == model.PlaneConsole) {
 		return nil, oidcauth.ErrSessionInvalid
 	}
 	if s.RevokedAt != nil || !time.Now().Before(s.ExpiresAt) {
@@ -460,6 +464,9 @@ type client struct {
 	e         *echo.Echo
 	sessionID string
 	csrf      string
+	// host is the request's Host; empty keeps httptest's example.com. The
+	// staff tree answers only on the staff host, so its tests set it.
+	host string
 }
 
 func (c *client) do(method, path, body string) *httptest.ResponseRecorder {
@@ -472,6 +479,9 @@ func (c *client) do(method, path, body string) *httptest.ResponseRecorder {
 		r = strings.NewReader(body)
 	}
 	req := httptest.NewRequest(method, path, r)
+	if c.host != "" {
+		req.Host = c.host
+	}
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	if c.sessionID != "" {
 		req.Header.Set("X-Test-Session", c.sessionID)

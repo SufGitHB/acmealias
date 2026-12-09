@@ -38,14 +38,19 @@ metadata:
 entries:
   # --- groups -----------------------------------------------------------------
   #
-  # One group, and it gates the STAFF application rather than conferring anything
-  # inside the product. Permissions come from membership of an account (design
-  # C10); a group at the identity provider decides only which application is
-  # advertised and reachable.
+  # One group, and its members are STAFF: the staff application admits it and
+  # nobody else, and the service's ACME_STAFF_ADMIN_GROUPS defaults to its name,
+  # so both gates name the same group (staff-activity D12). Permissions inside
+  # the product come from membership of an account (design C10), never from a
+  # group. Put the people who run this deployment in it.
+  #
+  # It replaces acme-admin, which gated the staff application before. That
+  # group is no longer created here; an installation that has it keeps it, and
+  # its members must be moved into acmealias-admins (docs/installation.md).
   - model: authentik_core.group
-    id: group-admin
-    identifiers: { name: acme-admin }
-    attrs: { name: acme-admin }
+    id: group-staff
+    identifiers: { name: acmealias-admins }
+    attrs: { name: acmealias-admins }
 
   # --- the sign-in page's appearance -----------------------------------------
   - model: authentik_brands.brand
@@ -506,7 +511,17 @@ entries:
   - model: authentik_policies.policybinding
     identifiers:
       target: !KeyOf app-admin
-      group: !Find [authentik_core.group, [name, acme-admin]]
+      group: !KeyOf group-staff
       order: 0
     attrs:
       negate: false
+
+  # The acme-admin binding this replaced, removed where it already exists. A
+  # binding's group is one of its identifiers, so the entry above is a new
+  # binding and the old one would otherwise keep admitting acme-admin.
+  - model: authentik_policies.policybinding
+    state: absent
+    identifiers:
+      target: !KeyOf app-admin
+      group: !Find [authentik_core.group, [name, acme-admin]]
+      order: 0

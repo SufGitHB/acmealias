@@ -39,23 +39,33 @@ entries:
   # Roles are membership rows inside an account now, and nothing an identity
   # provider says confers authority. The four ACME_*_GROUP settings are gone.
   #
-  # They are kept rather than deleted, for two reasons that are worth separating:
+  # They are kept rather than deleted because the acceptance suite still wants
+  # four distinguishable people, so that a test can invite each into an account
+  # with a different role and see the difference. What changes is where the role
+  # comes from: an invitation rather than a claim. The groups themselves are now
+  # just labels on those users, and a later change may drop them once nothing
+  # reads them.
   #
-  #   1. acme-admin is what the STAFF application is restricted to, further down
-  #      this file. That is a different mechanism — who may open admin.localhost —
-  #      and deleting the group would lock everybody out of the staff console
-  #      while looking like tidying up after the role mapping.
-  #
-  #   2. The acceptance suite still wants four distinguishable people, so that a
-  #      test can invite each into an account with a different role and see the
-  #      difference. What changes is where the role comes from: an invitation
-  #      rather than a claim. The groups themselves are now just labels on those
-  #      users, and a later change may drop them once nothing reads them.
+  # acme-admin used to gate the staff application as well. That is now
+  # acmealias-admins, below (staff-activity D12); acme-admin gates nothing.
 
   - model: authentik_core.group
     id: group-admin
     identifiers: { name: acme-admin }
     attrs: { name: acme-admin }
+
+  # THE ONE GROUP THAT DECIDES SOMETHING (staff-activity D1, D12). Its members
+  # are staff: the service's ACME_STAFF_ADMIN_GROUPS defaults to this name, and
+  # the staff application further down admits this group and nobody else, so
+  # the identity provider's gate and the service's gate name the same group.
+  #
+  # A new group rather than acme-admin renamed: a rename in a blueprint is a new
+  # group plus an orphan in every existing development database, and the
+  # acceptance users still carry acme-admin as a label.
+  - model: authentik_core.group
+    id: group-staff
+    identifiers: { name: acmealias-admins }
+    attrs: { name: acmealias-admins }
 
   - model: authentik_core.group
     id: group-config-admin
@@ -74,9 +84,10 @@ entries:
 
   # --- the two people you sign in as ------------------------------------------
   #
-  # admin@example.com holds acme-admin, which is now exactly one thing: the key
-  # to the STAFF console. It no longer confers any role in the customer console —
-  # what it can do there depends on which accounts it is a member of.
+  # admin@example.com holds acmealias-admins, which is exactly one thing: the key
+  # to the STAFF console. It confers no role in the customer console — what it
+  # can do there depends on which accounts it is a member of. acme-admin stays on
+  # it as a label.
   #
   # user@example.com holds acme-read-only, which grants nothing at all any more.
   # It is kept as the second person: a surface that looks right for the account
@@ -113,6 +124,7 @@ entries:
       path: users
       groups:
         - !KeyOf group-admin
+        - !KeyOf group-staff
         - !Find [authentik_core.group, [name, authentik Admins]]
 
   - model: authentik_core.user
@@ -1011,12 +1023,9 @@ entries:
   # Group-restricted, which the customer application deliberately is not: staff
   # access is a small list, and the production design (U12) says the staff
   # application admits a staff group and nothing else. Here that group is
-  # acme-admin, so user@example.com can reach the customer console and is refused
-  # by the staff one — which is the arrangement worth being able to demonstrate.
-  #
-  # This is the ONE thing acme-admin still does. It is unrelated to the role
-  # mapping design C10 removed, and the two are easy to conflate: deleting the
-  # group as part of that removal would close the staff console.
+  # acmealias-admins, so user@example.com can reach the customer console and is
+  # refused by the staff one — which is the arrangement worth being able to
+  # demonstrate.
   - model: authentik_core.application
     id: app-admin
     identifiers: { slug: acmeservice-admin }
@@ -1041,13 +1050,29 @@ entries:
   # `public-edition` U7 restricts admin.acmealias.com by address at the ingress.
   # That is the other half and neither half is sufficient: the ingress stops
   # somebody reaching the surface, and this stops the provider advertising it.
+  #
+  # The group is acmealias-admins, the same group ACME_STAFF_ADMIN_GROUPS names
+  # (staff-activity D12): one group, two gates. If they named different groups,
+  # a person could be admitted by the identity provider and refused by the
+  # service, or the other way round, and neither half would say why.
   - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf app-admin
+      group: !KeyOf group-staff
+      order: 0
+    attrs:
+      negate: false
+
+  # The binding this replaced, removed from databases that already hold it. A
+  # binding's group is one of its identifiers, so changing the group above made
+  # a NEW binding and left the old one in place — and while it stands, every
+  # acme-admin member is still admitted to the staff application.
+  - model: authentik_policies.policybinding
+    state: absent
     identifiers:
       target: !KeyOf app-admin
       group: !Find [authentik_core.group, [name, acme-admin]]
       order: 0
-    attrs:
-      negate: false
 
   # --- what the sign-in page looks like ---------------------------------------
   #
