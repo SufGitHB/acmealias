@@ -158,6 +158,8 @@ services:
   # --- the service -----------------------------------------------------------
   acmealias:
     image: harbor.rand0m.me/public/acmealias:${IMAGE_TAG:-latest}
+    labels:
+      - diun.enable=false   # own image, changes on every CI deploy; not watched by Diun (image-update notifications)
     restart: unless-stopped
     environment:
       ACME_DATABASE_URL: "postgres://${ACME_DB_ROLE}:${ACME_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable"
@@ -304,6 +306,8 @@ services:
       # The image is built once by CI and deployed to whichever host has it, so
       # the address is configuration read at start-up rather than a value baked
       # in at build time. It must be scheme and host with no path; acmesite
+    labels:
+      - diun.enable=false   # own image, changes on every CI deploy; not watched by Diun (image-update notifications)
       # refuses to start on anything else, and also refuses if it is set and
       # matches nothing in the site — which is what catches somebody editing the
       # markup out from under the substitution.
