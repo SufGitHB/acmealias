@@ -323,12 +323,13 @@ type Config struct {
 	CAAIssuers []string
 
 	// Mail* is who this deployment is when it sends, and where it sends
-	// through. Both this service and the identity provider are configured with
-	// the SAME sender identity, and that is not presentation
-	// (transactional-email T1).
+	// through. This service and the identity provider are configured with the
+	// SAME display name, the same footer and a From in the SAME DOMAIN, and that
+	// is not presentation (transactional-email T1). The addresses may differ —
+	// support@ here, accounts@ for the identity provider in production
+	// (split-sender-addresses) — and neither may be a no-reply address.
 	//
-	// Mail clients thread by sender, so two spellings of us arrive as two
-	// correspondents. And every host that sends for the domain must be
+	// Two display names read as two correspondents. And every host that sends for the domain must be
 	// authorised by its published sender policy, must sign with a published
 	// key, and the result must ALIGN with the address a reader sees — a message
 	// that authenticates as the host that sent it but not as the domain in its

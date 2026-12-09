@@ -242,10 +242,11 @@ Check, in this order:
    log says `no mail relay configured`. In a container stack the value is the mail service's own
    name and SMTP port, not the hostname its web interface is served on.
 2. **Does the identity match?** `mail identity is incomplete` in the boot log names what is
-   missing. Then compare `ACME_MAIL_FROM` and `ACME_MAIL_SENDER` against the identity provider's
-   own sender configuration, character for character: `no-reply@` and `noreply@`, `acmealias` and
-   `AcmeAlias`, are two correspondents to a mail client, and a customer searching for "that
-   invitation" finds the wrong thread.
+   missing. Then compare `ACME_MAIL_SENDER` and the domain of `ACME_MAIL_FROM` against the identity
+   provider's own sender configuration, character for character: `acmealias` and `AcmeAlias` are
+   two correspondents to a mail client, and a domain that differs fails alignment. The addresses
+   themselves may differ (`support@` and `accounts@`), but only if the relay lets its login send
+   as both — a relay that only sends as its login refuses the other one.
 3. **Get a real message and read its headers.** Send to a mailbox at a large receiver, open the
    original, and look at `Authentication-Results`. `spf=pass` and `dkim=pass` are *not* enough —
    read the domain each one passed *for*. If it is the sending host's domain rather than the domain

@@ -302,10 +302,9 @@ func (limitsBlock) Defaults() map[string]any {
 // through.
 //
 // The identity settings look like presentation and are not (transactional-email
-// T1). Mail clients thread by SENDER, so two spellings of us — `acmealias` and
-// `AcmeAlias`, `no-reply@` and `noreply@` — arrive as two correspondents, and a
-// customer looking for an invitation finds a conversation that does not contain
-// it. More seriously, every host that sends on the domain's behalf has to be
+// T1). Mail clients show the display NAME, so two spellings of it — `acmealias`
+// and `AcmeAlias` — read as two correspondents, and a customer looking for an
+// invitation finds a conversation that does not contain it. More seriously, every host that sends on the domain's behalf has to be
 // authorised by the domain's published sender policy AND to sign with a
 // published key, and the result has to ALIGN with the address a reader sees. A
 // message that authenticates as the host that sent it but not as the domain in
@@ -313,12 +312,17 @@ func (limitsBlock) Defaults() map[string]any {
 //
 // This block exists because the identity provider sends from one machine and
 // this service from another. They cannot share a line of code — Django
-// templates in Python against Go templates in Go — so what they share is these
-// values, and a test reads both senders back out of the development stack's
-// mail sink to prove they agree (T2).
+// templates in Python against Go templates in Go — so what they share is the
+// display name, the footer and the DOMAIN of From, and a test reads both senders
+// back out of the development stack's mail sink to prove they agree (T2). The
+// address itself may differ (split-sender-addresses): in production this service
+// sends as support@ and authentik as accounts@, so account mail is told apart at
+// a glance; alignment is per domain, so both still align.
 type mailBlock struct {
-	// From is the address every message is sent as, and Sender is the display
-	// name beside it. Both senders use the same pair; see the type comment.
+	// From is the address every message from THIS service is sent as, and
+	// Sender is the display name beside it. The identity provider uses the same
+	// Sender and an address in the same domain; see the type comment. Neither
+	// may be a no-reply address.
 	From   string `koanf:"from"`
 	Sender string `koanf:"sender"`
 
@@ -354,7 +358,7 @@ type mailBlock struct {
 // for an unconfigured deployment — failing to send beats failing to serve.
 func (mailBlock) Defaults() map[string]any {
 	return map[string]any{
-		"from":     "no-reply@acmealias.com",
+		"from":     "support@acmealias.com",
 		"sender":   "AcmeAlias",
 		"reply_to": "support@acmealias.com",
 		"footer":   "AcmeAlias Inc, Example Street 1234, Exampletown, Foobar Province — info@acmealias.com",

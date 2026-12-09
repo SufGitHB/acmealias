@@ -12,26 +12,35 @@ import (
 )
 
 // The agreement between the two senders, asserted rather than assumed
-// (transactional-email T2, task 5.1).
+// (transactional-email T2, task 5.1; split-sender-addresses D2).
 //
 // This deployment sends mail from two programs. authentik sends about signing
-// in; the service sends about the product. They render templates in different
+// in — address confirmation, password reset, enrolment: account mail; the
+// service sends about the product. They render templates in different
 // languages in different processes and there is nothing to factor out, so the
-// artefact they share is a SPECIFICATION — one sender address, one display
-// name, one footer — and the only thing that keeps two implementations honest
-// about a specification is a test that reads what each actually put on the wire.
+// artefact they share is a SPECIFICATION — one display name, one sender
+// DOMAIN, one footer, and no sender address that discards replies — and the
+// only thing that keeps two implementations honest about a specification is a
+// test that reads what each actually put on the wire.
+//
+// The ADDRESSES may differ, and in production they do: the service sends as
+// support@acmealias.com and authentik as accounts@acmealias.com, so account
+// mail is recognisable at a glance and not threaded into the support
+// conversation. That became possible when production mail moved to a relay
+// (Stalwart) on which both are aliases of one monitored mailbox, DKIM-signed for
+// acmealias.com. It used to be one address for both, forced partly by a relay
+// that would not send as anything but its login.
 //
 // Both are pointed at mailpit, whose API is readable, so that is what this does.
 //
 // WHY IT IS WORTH A TEST AT ALL. Two template sets in two languages, edited by
 // different changes months apart, converge on the same headers exactly as long
-// as somebody remembers. And the failure is silent in the worst way: mail
-// clients thread by sender, so two spellings of us arrive as two correspondents
-// and a customer hunting for an invitation finds a conversation that does not
-// contain it — while in production the divergence additionally costs
-// authentication ALIGNMENT, which does not bounce but files the message as spam.
-// Nothing errors, and the first report is somebody saying they never received
-// what we can see we sent.
+// as somebody remembers. And the failure is silent in the worst way: a second
+// display name reads as a second company, and a second DOMAIN costs
+// authentication ALIGNMENT — receivers compare the domain that passed SPF/DKIM
+// with the domain in From, never the part before the @ — which does not bounce
+// but files the message as spam. Nothing errors, and the first report is
+// somebody saying they never received what we can see we sent.
 //
 // This is the test that fails when somebody edits one side and not the other.
 const mailpitAPI = "http://mail.localhost/api/v1"
@@ -41,9 +50,18 @@ type mailpitAddress struct {
 	Address string `json:"Address"`
 }
 
-// TestBothSendersShareOneIdentity provokes one message from EACH sender, reads
-// both out of mailpit, and requires the same sender identity and the same footer
-// (transactional-email T2, task 5.1).
+// TestBothSendersPresentOneIdentity provokes one message from EACH sender,
+// reads both out of mailpit, and requires the same display name, a From address
+// in the same domain, no no-reply From on either side, and the same footer
+// (transactional-email T2, task 5.1; split-sender-addresses D2).
+//
+// It does NOT require the two addresses to be equal, and it does not pin
+// accounts@ and support@ either. The invariant is the shape; which local parts
+// a deployment picks is its own business, and a deployment that uses one
+// address for both (examples/internal-idp with only MAIL_FROM set) satisfies it
+// just as well. The development stack mirrors production: the service sends as
+// the default mail.from, support@acmealias.com, and authentik as
+// accounts@acmealias.com (development/compose.yaml).
 //
 // It used to compare the two CONFIGURATIONS instead — the service's effective
 // config against AUTHENTIK_EMAIL__FROM in the compose file — because provoking
@@ -65,17 +83,30 @@ type mailpitAddress struct {
 // (development/authentik/templates/) whose footer is a literal, exactly as the
 // sender address is a literal in compose.yaml, and this test is what keeps the
 // literal honest.
-func TestBothSendersShareOneIdentity(t *testing.T) {
+func TestBothSendersPresentOneIdentity(t *testing.T) {
 	idp := provokeIdentityProviderMessage(t)
 	svc := provokeServiceMessage(t)
 
-	if !strings.EqualFold(svc.From.Address, idp.From.Address) {
-		t.Errorf("the two senders sent from different addresses:\n"+
+	svcDomain, idpDomain := domainOf(svc.From.Address), domainOf(idp.From.Address)
+	if svcDomain == "" || !strings.EqualFold(svcDomain, idpDomain) {
+		t.Errorf("the two senders sent from different domains:\n"+
 			"  service:   %s\n  authentik: %s\n"+
-			"Mail clients thread by sender, so these arrive as two correspondents and a customer "+
-			"looking for one of our messages finds a conversation that does not contain it. In "+
-			"production it also costs authentication alignment, which files the message as spam "+
-			"rather than bouncing it.", svc.From.Address, idp.From.Address)
+			"The addresses may differ (support@ and accounts@), the domain may not. DMARC "+
+			"alignment is per domain: a second one is a second set of SPF, DKIM and DMARC "+
+			"records and a second reputation, and a message that fails alignment is filed as "+
+			"spam rather than bounced.", svc.From.Address, idp.From.Address)
+	}
+	for _, s := range []struct{ who, addr string }{
+		{"service", svc.From.Address},
+		{"authentik", idp.From.Address},
+	} {
+		if isNoReply(s.addr) {
+			t.Errorf("the %s sends as %q, which reads as an address that discards mail. "+
+				"authentik sets no Reply-To, so its From IS where a reply goes, and every "+
+				"message either sender produces is something a recipient may reasonably answer "+
+				"(transactional-email T3). Use an address that is read — in production both "+
+				"support@ and accounts@ are aliases of one monitored mailbox", s.who, s.addr)
+		}
 	}
 	if svc.From.Name != idp.From.Name {
 		t.Errorf("the two senders used different display names: service %q, authentik %q — "+
@@ -238,6 +269,30 @@ func footerOf(body string) string {
 	return strings.TrimSpace(body[i+len(sep):])
 }
 
+// domainOf returns the part of an address after its last @, lower-cased, or ""
+// when there is none.
+func domainOf(address string) string {
+	i := strings.LastIndex(address, "@")
+	if i < 0 {
+		return ""
+	}
+	return strings.ToLower(address[i+1:])
+}
+
+// isNoReply reports whether an address's local part is one of the spellings
+// that conventionally mean "replies are discarded".
+func isNoReply(address string) bool {
+	local := strings.ToLower(address)
+	if i := strings.LastIndex(local, "@"); i >= 0 {
+		local = local[:i]
+	}
+	switch local {
+	case "no-reply", "noreply", "do-not-reply", "donotreply", "no_reply":
+		return true
+	}
+	return false
+}
+
 // TestTheServiceSenderIsAnswerable holds the deployment to T3: the reply
 // address goes somewhere a person reads.
 //
@@ -260,8 +315,8 @@ func TestTheServiceSenderIsAnswerable(t *testing.T) {
 	}
 	if strings.Contains(strings.ToLower(reply), "no-reply") ||
 		strings.Contains(strings.ToLower(reply), "noreply") {
-		t.Errorf("the reply address is %q, which discards mail. From may be a no-reply sender; "+
-			"Reply-To may not (transactional-email T3)", reply)
+		t.Errorf("the reply address is %q, which discards mail. Neither it nor either sender's From "+
+			"may be a no-reply address (transactional-email T3, split-sender-addresses)", reply)
 	}
 }
 

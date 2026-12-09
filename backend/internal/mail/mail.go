@@ -12,21 +12,23 @@
 //
 // They cannot share a line of code. authentik renders Django templates in
 // Python; this renders Go templates in Go. So what they share is a
-// SPECIFICATION — the sender identity, the reply address and the footer, all of
-// them configuration (config.Config.Mail*) that both are pointed at — and the
-// only thing that keeps two implementations honest about a specification is a
-// test that reads what each actually put on the wire. The development stack
-// routes both to mailpit, whose API a test can read; that test is
-// transactional-email task 5.1.
+// SPECIFICATION — the display name, the domain of the sender address, and the
+// footer, all of them configuration (config.Config.Mail*) that both are pointed
+// at — and the only thing that keeps two implementations honest about a
+// specification is a test that reads what each actually put on the wire. The
+// development stack routes both to mailpit, whose API a test can read; that
+// test is transactional-email task 5.1.
 //
 // # The part that fails silently
 //
 // The sender is not presentation.
 //
-// Mail clients thread by sender, so two spellings of us — `acmealias` and
-// `AcmeAlias`, `no-reply@` and `noreply@` — arrive as two correspondents, and a
-// customer looking for "that invitation" finds a conversation that does not
-// contain it.
+// Mail clients show the display name, so two spellings of it — `acmealias` and
+// `AcmeAlias` — arrive as two correspondents, and a customer looking for "that
+// invitation" finds a conversation that does not contain it. The ADDRESSES may
+// differ (split-sender-addresses): in production this service sends as support@
+// and the identity provider as accounts@, so account mail is recognisable at a
+// glance. The DOMAIN may not, for the reason below.
 //
 // Worse, every host that sends on the domain's behalf must be authorised by the
 // domain's published sender policy AND sign with a published key, and the result
@@ -51,8 +53,9 @@ import (
 	"strings"
 )
 
-// Identity is who the deployment is when it sends. Both senders are configured
-// from the same values; see the package comment for why that is load-bearing.
+// Identity is who this service is when it sends. The identity provider uses
+// the same Name and Footer and a From in the same domain; see the package
+// comment for why that is load-bearing.
 type Identity struct {
 	// From is the address messages are sent as, and Name is the display name
 	// beside it.
@@ -68,7 +71,9 @@ type Identity struct {
 	// address that discards mail teaches them that answering us does not work.
 	// They remember that later, when we need them to answer.
 	//
-	// From may remain a no-reply sender. This may not be one.
+	// Neither this nor From may be a no-reply address: the identity provider
+	// sets no Reply-To at all, so the rule is stated for both senders' From
+	// (split-sender-addresses), and this service's From is support@ by default.
 	ReplyTo string
 
 	// Footer identifies the sender, and it is not decoration: a transactional

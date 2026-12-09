@@ -65,7 +65,9 @@ x-authentik: &authentik
     AUTHENTIK_EMAIL__PASSWORD: ${SMTP_PASSWORD:-}
     AUTHENTIK_EMAIL__USE_TLS: ${SMTP_STARTTLS:-true}
     AUTHENTIK_EMAIL__USE_SSL: ${SMTP_IMPLICIT_TLS:-false}
-    AUTHENTIK_EMAIL__FROM: ${MAIL_SENDER:-AcmeAlias} <${MAIL_FROM:?set MAIL_FROM in .env}>
+    # Account mail (confirmations, resets) may come from its own address —
+    # MAIL_ACCOUNTS_FROM, same domain as MAIL_FROM — and falls back to MAIL_FROM.
+    AUTHENTIK_EMAIL__FROM: ${MAIL_SENDER:-AcmeAlias} <${MAIL_ACCOUNTS_FROM:-${MAIL_FROM:?set MAIL_FROM in .env}}>
     # Read by the blueprint's !Env tags: the providers it creates carry the same
     # client credentials, and the same URLs, the service uses.
     ACME_OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-acmeservice-console}
@@ -185,9 +187,10 @@ services:
       ACME_ALLOW_ACCOUNT_CREATION: ${ACME_ALLOW_ACCOUNT_CREATION:-true}
       ACME_MONETIZED: ${ACME_MONETIZED:-false}
 
-      # The same sender authentik uses above, so both programs mailing one
-      # person arrive as one correspondent.
-      ACME_MAIL_FROM: ${MAIL_FROM}
+      # The same display name and domain authentik uses above, so both programs
+      # mailing one person arrive as one correspondent. The address may differ
+      # from authentik's (MAIL_ACCOUNTS_FROM); the domain may not.
+      ACME_MAIL_FROM: ${MAIL_FROM:?set MAIL_FROM in .env}
       ACME_MAIL_SENDER: ${MAIL_SENDER:-AcmeAlias}
       ACME_MAIL_REPLY_TO: ${MAIL_REPLY_TO:-${MAIL_FROM}}
       ACME_MAIL_SMTP_ADDR: ${SMTP_HOST:-}${SMTP_HOST:+:${SMTP_PORT:-587}}

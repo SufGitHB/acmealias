@@ -237,13 +237,24 @@ services:
       # into our zone answers a different question.
       ACME_VERIFY_RESOLVER: 1.1.1.1:53
 
-      # support@, NOT no-reply@, and it must stay identical to
-      # AUTHENTIK_EMAIL__FROM in .env — the two are different programs sending
-      # about the same account, and the only artefact they can share is the
-      # identity. `no-reply@` was also wrong twice over here: the relay
-      # authenticates as support@ and IONOS will not send as another address,
-      # and design T3 rejects a sender that discards replies for a product whose
-      # every message is something a recipient may reasonably answer.
+      # support@, NOT no-reply@ — design T3 rejects a sender that discards
+      # replies for a product whose every message is something a recipient may
+      # reasonably answer, and Reply-To below is the same address.
+      #
+      # authentik sends from a DIFFERENT address in the SAME domain:
+      # AUTHENTIK_EMAIL__FROM in .env is `AcmeAlias <accounts@acmealias.com>`
+      # (change split-sender-addresses). Account mail — confirmations, resets,
+      # enrolment — is then recognisable at a glance and does not thread into
+      # the support conversation. What the two programs must still share is the
+      # display name below (ACME_MAIL_SENDER), the footer, and the DOMAIN: DMARC
+      # alignment is per domain, and a message that fails it is filed as spam
+      # rather than bounced.
+      #
+      # This works because the relay is our own Stalwart (mail.rand0m.me), on
+      # which support@ and accounts@ are aliases of ONE monitored mailbox and
+      # everything sent for acmealias.com is DKIM-signed as acmealias.com. On a
+      # relay that only sends as its login (IONOS, which this deployment used
+      # before) the split is refused at submission; use one address there.
       ACME_MAIL_FROM: support@acmealias.com
       ACME_MAIL_SENDER: AcmeAlias
       ACME_MAIL_REPLY_TO: support@acmealias.com

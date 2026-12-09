@@ -20,7 +20,7 @@ templates so this side has one place to edit; the service carries the same
 sentence as `mail.footer` in `config.yaml`. Nothing can share it between them —
 an email stage renders with a context of four values and no settings access —
 so the agreement is asserted rather than factored out, by
-`TestBothSendersShareOneIdentity` in `backend/acceptance`.
+`TestBothSendersPresentOneIdentity` in `backend/acceptance`.
 
 The upgrade hazard is that these extend `email/base.html` from the image. A
 version that renames that template or its `content` / `sub_content` blocks

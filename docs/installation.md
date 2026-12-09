@@ -628,17 +628,21 @@ is why it is validated rather than trusted.
 ### `mail` — who the deployment is when it sends
 
 Two programs send mail to the same person about the same account: the identity provider about
-signing in, and this service about the product. They use the **same** sender identity, configured
-here and in the identity provider, because mail clients thread by sender — two spellings of you
-arrive as two correspondents, and a customer looking for an invitation finds a conversation that
-does not contain it.
+signing in, and this service about the product. They use the **same display name**, the **same
+footer** and a sender address in the **same domain**, configured here and in the identity provider
+— two spellings of the name arrive as two correspondents, and a second domain fails DMARC
+alignment (below). The *addresses* may differ, so account mail is recognisable at a glance: the
+reference deployment sends as `support@acmealias.com` here and as `accounts@acmealias.com` from
+the identity provider. Neither may be a no-reply address — the identity provider sets no
+`Reply-To`, so its sender address is where an answer goes. Sending as two addresses needs a relay
+that lets the login send as both; one that only sends as its login needs one address for both.
 
 | Path | Variable | Default | Meaning |
 | --- | --- | --- | --- |
-| `mail.from` | `ACME_MAIL_FROM` | `no-reply@acmealias.com` | The address every message is sent as. The same value the identity provider is configured with. |
-| `mail.sender` | `ACME_MAIL_SENDER` | `AcmeAlias` | The display name beside it. Also shared with the identity provider — `acmealias` and `AcmeAlias` are two correspondents to a mail client. |
+| `mail.from` | `ACME_MAIL_FROM` | `support@acmealias.com` | The address this service's messages are sent as. The identity provider's sender address must be in the same domain and may differ (for example `accounts@`). Not a no-reply address. |
+| `mail.sender` | `ACME_MAIL_SENDER` | `AcmeAlias` | The display name beside it. Shared with the identity provider — `acmealias` and `AcmeAlias` are two correspondents to a mail client. |
 | `mail.reply_to` | `ACME_MAIL_REPLY_TO` | `support@acmealias.com` | Where a reply goes, and **not** a no-reply address. Everything sent here — an invitation, a warning that an account is about to stop working, a notice that a delegation never appeared — is something a recipient may reasonably want to answer. |
-| `mail.footer` | `ACME_MAIL_FOOTER` | `AcmeAlias\nsupport@acmealias.com` | The footer beneath every message, carrying whatever identifying detail the jurisdiction requires. One value for both senders, so the fifth template cannot quietly disagree with the first four. |
+| `mail.footer` | `ACME_MAIL_FOOTER` | `AcmeAlias Inc, Example Street 1234, Exampletown, Foobar Province — info@acmealias.com` | The footer beneath every message, carrying whatever identifying detail the jurisdiction requires. One value for both senders, so the fifth template cannot quietly disagree with the first four. |
 | `mail.smtp_addr` | `ACME_MAIL_SMTP_ADDR` | *empty* | The relay, as `host:port`. **Empty discards every message** — the service still starts and still serves, it simply sends nothing. In a container stack this is the mail service's own name (`mailpit:1025`), not the hostname its web interface is served on: that is HTTP and does not speak SMTP. |
 | `mail.smtp_user` | `ACME_MAIL_SMTP_USER` | *empty* | Relay username. Empty means the relay wants no authentication, which is the development case. |
 | `mail.smtp_password` | `ACME_MAIL_SMTP_PASSWORD` | *empty* | Relay password. Redacted in the startup log line and in `GET /api/v1/config`. |

@@ -309,10 +309,15 @@ limits:
 # These settings look like presentation and are not. Two programs send mail to
 # the same person about the same account — the identity provider about signing
 # in, this service about the product — and they cannot share a line of code, so
-# what they share is these values. Point authentik at the same ones.
+# what they share is these values. Point authentik at the same display name, the
+# same footer and an address IN THE SAME DOMAIN. The address itself may differ,
+# and in production it does: this service sends as support@, authentik as
+# accounts@, so account mail is recognisable at a glance. Neither may be a
+# no-reply address — authentik sets no Reply-To, so its From is where an answer
+# goes.
 #
-# The half that fails SILENTLY is the sender. Mail clients thread by it, so two
-# spellings of us arrive as two correspondents. And every host that sends for
+# The half that fails SILENTLY is the sender. Mail clients show the display name,
+# so two spellings of it read as two companies. And every host that sends for
 # this domain must be authorised by its published sender policy, must sign with
 # a published key, and the result must ALIGN with the address a reader sees — a
 # message that authenticates as the host that sent it but not as the domain in
@@ -320,7 +325,8 @@ limits:
 # report is a customer saying they never received something you can see you
 # sent, and by then the domain's reputation has already been spent.
 mail:
-  from: '${ACME_MAIL_FROM:no-reply@acmealias.com}'
+  # support@, not no-reply@: an address that is read, the same as reply_to below.
+  from: '${ACME_MAIL_FROM:support@acmealias.com}'
   sender: '${ACME_MAIL_SENDER:AcmeAlias}'
 
   # NOT a no-reply address, deliberately.
