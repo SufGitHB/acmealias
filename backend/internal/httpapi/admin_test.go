@@ -127,6 +127,18 @@ func newAdminEnvWithMail(t *testing.T) *adminEnv {
 	return v
 }
 
+// newMonetizedAdminEnv is newAdminEnv with charging on (limits.monetized). The
+// default is off, and with it off a balance gates nothing, so every test of
+// what a balance does (suspension at zero, checkout, the owner-only door) has
+// to switch it on, or it tests the free service and fails.
+func newMonetizedAdminEnv(t *testing.T) *adminEnv {
+	t.Helper()
+	v := newAdminEnv(t)
+	v.opts.Config.Monetized = true
+	v.reregister(t)
+	return v
+}
+
 func newAdminEnv(t *testing.T) *adminEnv {
 	t.Helper()
 	db := migratedDB(t)

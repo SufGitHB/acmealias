@@ -41,7 +41,7 @@ func setBalance(t *testing.T, db *gorm.DB, accountID model.ID, credits int64) {
 // a map somewhere — the last request would fail, and an operator who had just
 // been paid would be telling a customer to sign out and back in.
 func TestIntegrationTheBoundaryIsExactlyZero(t *testing.T) {
-	v := newAdminEnv(t)
+	v := newMonetizedAdminEnv(t)
 	cl := v.session("admin", roleAdmin)
 	projects := "/api/v1/accounts/" + v.sc.AccountID().String() + "/projects"
 
@@ -72,7 +72,7 @@ func TestIntegrationTheBoundaryIsExactlyZero(t *testing.T) {
 // TestIntegrationPayingDoesNotLiftAStaffSuspension is design C6: two
 // suspensions, and neither lifts the other.
 func TestIntegrationPayingDoesNotLiftAStaffSuspension(t *testing.T) {
-	v := newAdminEnv(t)
+	v := newMonetizedAdminEnv(t)
 	cl := v.session("admin", roleAdmin)
 	projects := "/api/v1/accounts/" + v.sc.AccountID().String() + "/projects"
 
@@ -104,7 +104,7 @@ func TestIntegrationPayingDoesNotLiftAStaffSuspension(t *testing.T) {
 // restore it. With it, and only for the owner, the account is reachable and what
 // is reachable inside it is the balance and checkout (C5).
 func TestIntegrationOnlyTheOwnerReachesASuspendedAccount(t *testing.T) {
-	v := newAdminEnv(t)
+	v := newMonetizedAdminEnv(t)
 	// "fixture-owner" is the subject newAdminEnv gives the account's owner. The
 	// member below holds the unrestricted role and is still not the owner, which
 	// is the distinction under test: administering an account and owning it are
@@ -172,7 +172,7 @@ func TestIntegrationOnlyTheOwnerReachesASuspendedAccount(t *testing.T) {
 // TestIntegrationCheckoutRestoresASuspendedAccount is the whole arc of C4, C5
 // and C8 in one: the owner of a stopped account pays, and it works again.
 func TestIntegrationCheckoutRestoresASuspendedAccount(t *testing.T) {
-	v := newAdminEnv(t)
+	v := newMonetizedAdminEnv(t)
 	owner := v.session("fixture-owner", roleAdmin)
 	setBalance(t, v.db, v.sc.AccountID(), 0)
 
@@ -219,7 +219,7 @@ func TestIntegrationCheckoutRestoresASuspendedAccount(t *testing.T) {
 // key that authenticated perfectly, and a 403 to look at grants that permitted
 // the action — both are working, and both diagnoses are wrong.
 func TestIntegrationChallengeIsRefusedWithPaymentRequired(t *testing.T) {
-	v := newEnv(t)
+	v := newMonetizedEnv(t)
 	setBalance(t, v.db, v.alias.AccountID, 0)
 
 	rec := post(v.e, "/present", `{"fqdn":"`+testFQDN+`.","value":"unfunded"}`, v.ours)

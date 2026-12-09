@@ -66,7 +66,7 @@ func clearSelection(t *testing.T, v *adminEnv, cl *client) {
 // checkout button, because the console's session loader treats a failed /me as
 // "not signed in".
 func TestIntegrationMeAnswersInASuspendedAccount(t *testing.T) {
-	v := newAdminEnv(t)
+	v := newMonetizedAdminEnv(t)
 	owner := v.session("fixture-owner", roleAdmin)
 	setBalance(t, v.db, v.sc.AccountID(), 0)
 

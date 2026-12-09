@@ -42,7 +42,7 @@ func TestIntegrationAccountCreationIsClosedByDefault(t *testing.T) {
 // configuration, so opening it needs no code change and no redeploy of anything
 // but the setting.
 func TestIntegrationAccountCreationWorksWhenOpened(t *testing.T) {
-	v := newAdminEnv(t)
+	v := newMonetizedAdminEnv(t)
 	v.openAccountCreation(t)
 	cl := v.session("admin", roleAdmin)
 
@@ -79,7 +79,7 @@ func TestIntegrationAccountCreationWorksWhenOpened(t *testing.T) {
 // with a number no screen offers, which is what somebody who read the bundle
 // would do.
 func TestIntegrationCheckoutRefusesAnAmountNobodyOffered(t *testing.T) {
-	v := newAdminEnv(t)
+	v := newMonetizedAdminEnv(t)
 	v.openAccountCreation(t)
 	cl := v.session("admin", roleAdmin)
 

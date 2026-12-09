@@ -342,6 +342,18 @@ func challengeAccount(t *testing.T, db *gorm.DB) store.Scope {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvWith(t, false)
+}
+
+// newMonetizedEnv is newEnv with charging on, for the tests of what a balance
+// does to /present and /cleanup (see newMonetizedAdminEnv).
+func newMonetizedEnv(t *testing.T) *env {
+	t.Helper()
+	return newEnvWith(t, true)
+}
+
+func newEnvWith(t *testing.T, monetized bool) *env {
+	t.Helper()
 	db := migratedDB(t)
 	ctx := t.Context()
 	sc := challengeAccount(t, db)
@@ -398,13 +410,14 @@ func newEnv(t *testing.T) *env {
 	e := echo.New()
 	e.Logger.SetOutput(io.Discard)
 	err := RegisterChallenge(ctx, e, ChallengeOptions{
-		DB:       db,
-		Zone:     testZone,
-		View:     view,
-		Lookup:   dbLookup(db),
-		Lifetime: time.Hour,
-		Metrics:  metrics,
-		Log:      discard(),
+		DB:        db,
+		Zone:      testZone,
+		View:      view,
+		Lookup:    dbLookup(db),
+		Lifetime:  time.Hour,
+		Metrics:   metrics,
+		Log:       discard(),
+		Monetized: monetized,
 	})
 	if err != nil {
 		t.Fatalf("RegisterChallenge: %v", err)
