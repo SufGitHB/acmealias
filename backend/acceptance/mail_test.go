@@ -169,21 +169,21 @@ func provokeIdentityProviderMessage(t *testing.T) mailpitFullMessage {
 	return awaitMessage(t, address)
 }
 
-// provokeServiceMessage buys a team account and invites somebody, which is the
+// provokeServiceMessage creates a team account and invites somebody, which is the
 // only thing this service currently sends mail about.
 //
-// A team account is bought rather than reused because inviting is refused on a
-// personal one — an account of one cannot have members — and buying it is three
-// lines through the same endpoint the console's Upgrade screen uses.
+// A team account is created rather than reused because inviting is refused on a
+// personal one — an account of one cannot have members — and creating it is three
+// lines through the same endpoint the console's "Create team account" uses.
 func provokeServiceMessage(t *testing.T) mailpitFullMessage {
 	t.Helper()
 	owner := mustSignIn(t, adminUser, devPassword)
 	slug := unique("acc-mail")
 	var account accountView
 	if err := owner.json(http.MethodPost, "/api/v1/accounts",
-		map[string]any{"slug": slug, "name": "Acceptance (mail)", "amount": 25},
+		map[string]any{"slug": slug, "name": "Acceptance (mail)"},
 		http.StatusCreated, &account); err != nil {
-		t.Fatalf("buying a team account to invite from: %v — the dev stack sets "+
+		t.Fatalf("creating a team account to invite from: %v — the dev stack sets "+
 			"ACME_ALLOW_ACCOUNT_CREATION=true, and without it there is no way to reach an "+
 			"account that may invite", err)
 	}

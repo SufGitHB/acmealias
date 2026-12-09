@@ -44,8 +44,8 @@ func TestIntegrationUnrestrictedRoleIsFixed(t *testing.T) {
 	}
 }
 
-// TestIntegrationOwnerCannotBeDemoted is task 0.3: the person the account is
-// billed to stays an administrator of it.
+// TestIntegrationOwnerCannotBeDemoted is task 0.3: the person who owns the
+// account stays an administrator of it.
 //
 // The refusal must be its OWN error and not the last-member one (task 0.4). Here
 // the owner is also the only unrestricted member, so both constraints are hit at

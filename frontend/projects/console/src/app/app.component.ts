@@ -1,11 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject } from '@angular/core';
-import { NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
+import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { filter, map, startWith } from 'rxjs';
 import { AccountSwitcherComponent } from './features/accounts/account-switcher.component';
 import { AccountsService } from './features/accounts/accounts.service';
 import {
-  DialogRef, Dialogs, Icon, LOW_BALANCE, Menu, NavItem, SessionService, ShellComponent, SignedOutComponent, Theme,
+  DialogRef, Dialogs, Icon, Menu, NavItem, SessionService, ShellComponent, SignedOutComponent, Theme,
 } from '@acme/shared';
 import { Avatar } from '@acme/shared';
 
@@ -59,7 +59,6 @@ const isPicker = (url: string) => /^\/accounts(?:[?#]|$)/.test(url);
   imports: [
     SignedOutComponent,
     RouterOutlet,
-    RouterLink,
     ShellComponent,
     Avatar,
     Icon,
@@ -117,7 +116,7 @@ export class AppComponent {
    * state, and a row of links that all redirect back to it is worse than no row at all — which
    * is what an empty list gets, the shell rendering no navigation rather than an empty rule
    * across the page. Nothing either while the account is suspended: that account has exactly one
-   * screen (design C5).
+   * screen.
    *
    * And nothing ON the picker, even when an account IS selected. That screen's question is which
    * account you want to be in; wearing the current one's navigation above it answers a different
@@ -152,22 +151,6 @@ export class AppComponent {
   );
 
   /**
-   * Warned before zero, not at it (task 6.10, design C4). It sits in the shell rather than on
-   * one screen because the point is that it is seen — the consequence of an empty balance is a
-   * clock the customer will not feel for weeks, so the warning is the part that protects them.
-   */
-  readonly lowBalance = computed(() => {
-    // Nothing to warn about where nothing is charged. The warning names a consequence — "at zero
-    // this account stops" — that an unmonetized deployment never carries out, since store.Usable
-    // ignores the balance there, so showing it would be threatening a customer with a refusal that
-    // cannot happen.
-    if (!this.session.me()?.monetized) return null;
-    const account = this.accounts.current();
-    if (!account || account.kind !== 'team' || account.suspended) return null;
-    return account.credits <= LOW_BALANCE ? account : null;
-  });
-
-  /**
    * A member of this account who holds no role, and therefore may do nothing in it.
    *
    * THE SCREEN HAS TO SAY THIS OR IT LIES. Row-level security empties rather than fails, so what
@@ -176,8 +159,7 @@ export class AppComponent {
    * first thing a newly joined colleague sees is a product that appears to be broken, and the
    * conclusion they draw is about us rather than about a role nobody has assigned yet.
    *
-   * It sits in the shell rather than on one screen for the same reason the low-balance warning
-   * does: it is a condition of the ACCOUNT, true on every screen in it, and putting it on the
+   * It sits in the shell rather than on one screen because it is a condition of the ACCOUNT, true on every screen in it, and putting it on the
    * project list would leave the audit page and the settings page still lying.
    *
    * A personal account is excluded because it has no roles at all — its owner's authority is the

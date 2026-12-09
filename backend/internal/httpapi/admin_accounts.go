@@ -27,13 +27,13 @@ type accountView struct {
 	// console can render the switcher without a second request.
 	Selected bool `json:"selected"`
 	// Kind is what the console navigates by (design C11): a personal account
-	// gets Projects and Upgrade, a team account gets Projects, Audit and
-	// Settings. It is sent rather than inferred from the absence of something,
+	// gets Projects and a way to create a team account, a team account gets
+	// Projects, Members, Roles, Audit and Settings. It is sent rather than inferred from the absence of something,
 	// because "this account has no members" and "this account cannot have
 	// members" are the distinction the whole of C9 turns on.
 	Kind model.AccountKind `json:"kind"`
 	// Owner says whether the reader is the person this account answers to. It
-	// is what the console needs to know whether to offer checkout, and it is
+	// is what the console needs to know whether to offer the transfer, and it is
 	// answered here rather than by comparing user identifiers in the browser —
 	// the console has no user id, only a subject.
 	Owner bool `json:"owner"`
@@ -46,42 +46,33 @@ type accountView struct {
 	// how to SAY that is the console's job, not this type's.
 	//
 	// POINTERS, so that "not asked for" and "none" stay different answers. Only
-	// the LISTING counts; the responses to creating an account and to a checkout
-	// return the same shape without them, and a plain int there would report
+	// the LISTING counts; the response to creating an account returns the same
+	// shape without them, and a plain int there would report
 	// zero projects for an account that has forty. The same reason projectView
 	// carries its two counts this way.
 	ProjectCount *int `json:"projectCount,omitempty"`
 	NodeCount    *int `json:"nodeCount,omitempty"`
 	DomainCount  *int `json:"domainCount,omitempty"`
-	// Credits and Suspended are the funded state (design C3, C4). Both travel
-	// with the LISTING and not only with the selected account, because a
-	// suspended account is shown in the picker as suspended rather than omitted
-	// — its owner is the only person who can restore it, and they have to be
-	// able to reach it (task 6.1b).
-	//
-	// Credits is always zero for a personal account and the database keeps it
-	// that way; the console renders no balance for one.
-	Credits   int64 `json:"credits"`
-	Suspended bool  `json:"suspended"`
-	// SuspendedReason distinguishes the two suspensions in a sentence, since
-	// only one of them is fixed by paying (design C6). Empty when usable.
+	// Suspended travels with the LISTING and not only with the selected
+	// account, because a suspended account is shown in the picker as suspended
+	// rather than omitted: an account that vanishes looks like a bug.
+	Suspended bool `json:"suspended"`
+	// SuspendedReason is the sentence to show beside it. Empty when usable.
 	SuspendedReason string `json:"suspendedReason,omitempty"`
 }
 
 // toAccount renders one account for the picker, from the reader's point of view.
-func toAccount(acc model.Account, selected bool, viewerID model.ID, monetized bool) accountView {
+func toAccount(acc model.Account, selected bool, viewerID model.ID) accountView {
 	return accountView{
 		ID: acc.ID, Slug: acc.Slug, Name: acc.Name, CreatedAt: acc.CreatedAt,
 		Selected: selected,
 		Kind:     acc.Kind,
 		Owner:    acc.OwnerUserID == viewerID,
-		Credits:  acc.Credits,
-		// Suspended is the negation of the one predicate (design C3, C6) rather
-		// than a second reading of the same columns. A view that recomputed
-		// "credits == 0" here would be a second definition of usable, and the
-		// two would disagree the day a third clause is added.
-		Suspended:       !store.Usable(&acc, monetized),
-		SuspendedReason: store.SuspensionReason(&acc, monetized),
+		// Suspended is the negation of the one predicate (design C6) rather
+		// than a second reading of the same column, so the two cannot disagree
+		// the day another clause is added.
+		Suspended:       !store.Usable(&acc),
+		SuspendedReason: store.SuspensionReason(&acc),
 	}
 }
 
@@ -89,18 +80,10 @@ func toAccount(acc model.Account, selected bool, viewerID model.ID, monetized bo
 //
 // Separate rather than an argument, so a caller that has no counts cannot pass
 // zeroes by accident — the only way to report a count here is to have one.
-func toAccountListed(l store.AccountListing, selected bool, viewerID model.ID, monetized bool) accountView {
-	v := toAccount(l.Account, selected, viewerID, monetized)
+func toAccountListed(l store.AccountListing, selected bool, viewerID model.ID) accountView {
+	v := toAccount(l.Account, selected, viewerID)
 	v.ProjectCount, v.NodeCount, v.DomainCount = &l.ProjectCount, &l.NodeCount, &l.DomainCount
 	return v
-}
-
-// checkoutAmountsView is what the console offers on the buy screen. It is served
-// from the same list the checkout validates against, so the screen cannot offer
-// a button the API refuses (design C8).
-type checkoutAmountsView struct {
-	Amounts  []int64 `json:"amounts"`
-	Currency string  `json:"currency"`
 }
 
 // listAccounts answers with the accounts this person belongs to.
@@ -136,52 +119,21 @@ func (a *admin) listAccounts(c echo.Context) error {
 	// account the user does not actually belong to, which is what the removed
 	// fallback did.
 	//
-	// A SUSPENDED account is listed, and shown as suspended (task 6.1b). It is
-	// the one thing the picker must not filter: its owner is the only person who
-	// can restore it, and they reach it from here.
+	// A SUSPENDED account is listed, and shown as suspended (task 6.1b), so
+	// that it does not seem to have vanished. It cannot be selected.
 	out := make([]accountView, 0, len(accounts))
 	for _, acc := range accounts {
 		selected := sess.SelectedAccountID != nil && *sess.SelectedAccountID == acc.ID
-		out = append(out, toAccountListed(acc, selected, user.ID, a.opts.Config.Monetized))
+		out = append(out, toAccountListed(acc, selected, user.ID))
 	}
 	return c.JSON(http.StatusOK, out)
 }
 
-// checkoutOffer answers what a checkout may ask for.
+// createAccount creates a team account, with the caller as its owner and first
+// unrestricted member, and selects it (task 5.4).
 //
-// Unscoped and reachable with no account selected, because it is what the "Add
-// account" screen renders before any account exists (design C12). It discloses
-// nothing: the offered amounts are the price list.
-func (a *admin) checkoutOffer(c echo.Context) error {
-	// Unmonetized: an empty list, not the price list. The console reads this to
-	// decide whether to render an amount at all, and a deployment that charges
-	// nobody must not answer "here is what it costs" to anybody who asks —
-	// including anybody reading the API without the console in front of them.
-	if !a.opts.Config.Monetized {
-		return c.JSON(http.StatusOK, checkoutAmountsView{Amounts: []int64{}, Currency: "EUR"})
-	}
-	return c.JSON(http.StatusOK, checkoutAmountsView{Amounts: store.CheckoutAmounts, Currency: "EUR"})
-}
-
-// createAccount is a CHECKOUT that also creates the account (task 5.4, design
-// C8).
-//
-// Creating and buying are one act, and the transaction is what makes that true:
-// the account, its default roles, its owner's membership, its first credit and
-// the audit entry commit together or not at all. An account that exists but was
-// never funded is a state with no purpose — its owner would land on the pay
-// screen of an account they had just made — so it is not a state this route can
-// produce, however it fails.
-//
-// The amount comes from a fixed set and not from the caller (C8). There is no
-// payment processor in the way to notice a body saying 1000000, so the only
-// thing between the balance and an arbitrary number is that no arbitrary number
-// is accepted.
-//
-// Nothing here says the flow is a stand-in, and that is deliberate (task 5.5). A
-// banner reading "no payment will be taken" would mean the screen being
-// exercised is not the screen that ships; what makes this safe is that there is
-// no processor behind it.
+// The account, its default roles, its owner's membership and the audit entry
+// commit together or not at all.
 func (a *admin) createAccount(c echo.Context) error {
 	sess := authz.SessionFromContext(c)
 	if sess == nil {
@@ -199,9 +151,8 @@ func (a *admin) createAccount(c echo.Context) error {
 		})
 	}
 	var body struct {
-		Slug   string `json:"slug"`
-		Name   string `json:"name"`
-		Amount int64  `json:"amount"`
+		Slug string `json:"slug"`
+		Name string `json:"name"`
 	}
 	if err := bind(c, &body); err != nil {
 		return err
@@ -212,19 +163,6 @@ func (a *admin) createAccount(c echo.Context) error {
 	if body.Name == "" {
 		return fmt.Errorf("%w: account name is empty", inventory.ErrInvalid)
 	}
-	// The amount is only a question where money is (design C8). Unmonetized, a
-	// team account is created with a balance of zero and works — store.Usable
-	// takes the same flag — and an amount sent anyway is IGNORED rather than
-	// refused: it is a field an older console fills in, and refusing it would
-	// break that console for a value that now means nothing.
-	if a.opts.Config.Monetized {
-		if !store.IsOfferedAmount(body.Amount) {
-			return fmt.Errorf("%w: %d EUR; this service offers %v", store.ErrAmountNotOffered, body.Amount, store.CheckoutAmounts)
-		}
-	} else {
-		body.Amount = 0
-	}
-
 	ctx := c.Request().Context()
 	user, err := store.FindOrCreateUser(ctx, a.db(), sess.Subject, sess.DisplayName, "")
 	if err != nil {
@@ -235,17 +173,17 @@ func (a *admin) createAccount(c echo.Context) error {
 	// the scope from the session's SELECTION, and the account being created has
 	// not been selected and does not yet exist.
 	//
-	// The audit entries are written onto THIS transaction, with a.recordOn. An
-	// earlier version handed them to a.mutateAs from inside here, which ignores
+	// The audit entry is written onto THIS transaction, with a.recordOn. An
+	// earlier version handed it to a.mutateAs from inside here, which ignores
 	// the transaction it is nested in and opens a second one from the pool — so
-	// the entries committed independently, and before the account they describe.
+	// the entry committed independently, and before the account they describe.
 	// It only appeared to work because audit_entries.account_id carries no
 	// foreign key, and it took a second connection out of the pool while holding
 	// the first, which deadlocks on a pool of one. What the comment claimed —
 	// "together or not at all" — is true now that it is one transaction.
 	var acc *model.Account
 	err = a.db().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		created, err := store.CreateAccountWithOwner(ctx, tx, body.Slug, body.Name, user.ID, body.Amount, a.opts.Config.Monetized)
+		created, err := store.CreateAccountWithOwner(ctx, tx, body.Slug, body.Name, user.ID)
 		if err != nil {
 			return err
 		}
@@ -261,17 +199,7 @@ func (a *admin) createAccount(c echo.Context) error {
 			ObjectID: &id, ObjectLabel: created.Slug,
 			After: map[string]any{
 				"slug": created.Slug, "name": created.Name,
-				"kind": string(created.Kind), "credits": created.Credits,
-			},
-		}, {
-			// The credit is its own entry rather than a field on the creation,
-			// because it is the entry a real payment will also write and the two
-			// paths have to produce the same row (C8).
-			Action: authz.ActionAccountCheckout, ObjectType: authz.ObjectAccount,
-			ObjectID: &id, ObjectLabel: created.Slug,
-			After: map[string]any{
-				"amount": body.Amount, "currency": "EUR",
-				"balanceBefore": int64(0), "balanceAfter": created.Credits,
+				"kind": string(created.Kind),
 			},
 		}})
 	})
@@ -285,93 +213,7 @@ func (a *admin) createAccount(c echo.Context) error {
 	if err := store.SelectAccount(ctx, a.db(), sess.ID, &acc.ID); err != nil {
 		return err
 	}
-	return c.JSON(http.StatusCreated, toAccount(*acc, true, user.ID, a.opts.Config.Monetized))
-}
-
-// checkout adds credit to an account that already exists (task 5.1, design C8).
-//
-// It is NOT under the account-scoped route group, and that is the whole reason
-// it is a separate handler rather than one more line under /accounts/:accountId.
-// Every route in that group goes through a.scope(), which refuses a suspended
-// account — and the person this route exists for is the owner of exactly such an
-// account. Gating checkout on the account being usable would mean nobody could
-// ever pay for one (design C4, C5).
-//
-// What replaces that gate is ownership. Not membership, and not the unrestricted
-// role: an unrestricted member of a suspended account cannot even select it, and
-// the owner holds no usable authority in it either — the account is the thing
-// that is broken, and its owner is the person who can mend it.
-func (a *admin) checkout(c echo.Context) error {
-	sess := authz.SessionFromContext(c)
-	if sess == nil {
-		return echo.ErrUnauthorized
-	}
-	accountID, err := model.ParseID(c.Param("accountId"))
-	if err != nil {
-		return fmt.Errorf("%w: accountId must be an identifier", inventory.ErrInvalid)
-	}
-	var body struct {
-		Amount int64 `json:"amount"`
-	}
-	if err := bind(c, &body); err != nil {
-		return err
-	}
-	// The amount is only a question where money is (design C8). Unmonetized, a
-	// team account is created with a balance of zero and works — store.Usable
-	// takes the same flag — and an amount sent anyway is IGNORED rather than
-	// refused: it is a field an older console fills in, and refusing it would
-	// break that console for a value that now means nothing.
-	if a.opts.Config.Monetized {
-		if !store.IsOfferedAmount(body.Amount) {
-			return fmt.Errorf("%w: %d EUR; this service offers %v", store.ErrAmountNotOffered, body.Amount, store.CheckoutAmounts)
-		}
-	} else {
-		body.Amount = 0
-	}
-	ctx := c.Request().Context()
-	viewer, err := store.FindOrCreateUser(ctx, a.db(), sess.Subject, sess.DisplayName, "")
-	if err != nil {
-		return err
-	}
-	// The account and the ownership check are ONE query, and that is the point
-	// rather than a saved round trip. This route's account comes from a path
-	// parameter — it has to, since it is deliberately outside the group where a
-	// selection would have established it — so reading the row and then
-	// comparing the owner made it an existence oracle: 403 for an account that
-	// exists, 404 for one that does not, which is enough for anybody with a
-	// session to confirm an identifier by guessing it. Asking for "the account
-	// with this id that I own" answers 404 to both, and hands back a Scope built
-	// from the row the database returned rather than from the parameter.
-	sc, acc, err := store.AccountOwnedBy(ctx, a.db(), accountID, viewer.ID)
-	if err != nil {
-		return err
-	}
-	before := acc.Credits
-	var after *model.Account
-	if err := a.mutateAs(c, sc, nil, func(tx *gorm.DB) ([]authz.Event, error) {
-		credited, err := store.Credit(ctx, tx, accountID, body.Amount)
-		if err != nil {
-			return nil, err
-		}
-		after = credited
-		id := credited.ID
-		return []authz.Event{{
-			Action: authz.ActionAccountCheckout, ObjectType: authz.ObjectAccount,
-			ObjectID: &id, ObjectLabel: credited.Slug,
-			// Who, which account and how much, with the balance either side of
-			// it. This is the record that has to be right on the day money is
-			// involved, so it is right now, while none is.
-			Before: map[string]any{"credits": before},
-			After: map[string]any{
-				"amount": body.Amount, "currency": "EUR",
-				"balanceBefore": before, "balanceAfter": credited.Credits,
-			},
-		}}, nil
-	}); err != nil {
-		return err
-	}
-	selected := sess.SelectedAccountID != nil && *sess.SelectedAccountID == after.ID
-	return c.JSON(http.StatusOK, toAccount(*after, selected, viewer.ID, a.opts.Config.Monetized))
+	return c.JSON(http.StatusCreated, toAccount(*acc, true, user.ID))
 }
 
 // transferAccount hands a team account to somebody else (task 3.6).
@@ -479,33 +321,17 @@ func (a *admin) selectAccount(c echo.Context) error {
 		// something a non-member should learn by asking.
 		return echo.NewHTTPError(http.StatusNotFound, "no such account")
 	}
-	// The funding gate, WITH the owner exception (task 4.2, design C4).
-	//
-	// Without the exception this is a trap door: a suspended account cannot be
-	// selected, every route that could pay for it is account-scoped, and so
-	// nobody — the owner included — can ever restore it. The exception is what
-	// makes the state recoverable, and it is narrow on purpose: the owner may
-	// SELECT it, and what they then reach is the balance and checkout and
-	// nothing else, because every scoped route is still refused by scopeFor
-	// (task 4.3, design C5).
-	//
-	// A member who is not the owner is refused here, and refused as SUSPENDED
-	// rather than as forbidden. The two must not share wording: "you do not have
-	// permission" sends somebody to ask an administrator for a grant that would
-	// not help, when what is true is that the account is stopped and its owner
-	// can restart it.
+	// A suspended account cannot be selected by anybody, the owner included:
+	// a staff suspension is lifted by the operator, not by anything a member
+	// does in the account. Refused as SUSPENDED rather than as forbidden,
+	// because "you do not have permission" sends somebody to ask an
+	// administrator for a grant that would not help.
 	_, acc, err := store.AccountForSelection(ctx, a.db(), accountID)
 	if err != nil {
 		return err
 	}
-	if !store.Usable(acc, a.opts.Config.Monetized) {
-		user, err := store.FindOrCreateUser(ctx, a.db(), sess.Subject, sess.DisplayName, "")
-		if err != nil {
-			return err
-		}
-		if acc.OwnerUserID != user.ID {
-			return fmt.Errorf("%w: %s, and its owner can restore it", store.ErrAccountSuspended, store.SuspensionReason(acc, a.opts.Config.Monetized))
-		}
+	if !store.Usable(acc) {
+		return fmt.Errorf("%w: %s", store.ErrAccountSuspended, store.SuspensionReason(acc))
 	}
 	if err := store.SelectAccount(ctx, a.db(), sess.ID, &accountID); err != nil {
 		return err
@@ -793,7 +619,7 @@ type memberView struct {
 	// as a state to act on rather than as a blank cell.
 	RoleID   *model.ID `json:"roleId,omitempty"`
 	RoleName string    `json:"roleName,omitempty"`
-	// Owner is true for the membership of the person the account is billed to.
+	// Owner is true for the membership of the person who owns the account.
 	//
 	// It is on the MEMBER and not only on the account because the two answer
 	// different questions: accountView.Owner says "are YOU the owner", which is

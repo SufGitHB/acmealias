@@ -10,7 +10,6 @@ import (
 
 	"gitlab-mcww-admin.versioncontrol.io/tools/acmeservice/internal/adminctl"
 	"gitlab-mcww-admin.versioncontrol.io/tools/acmeservice/internal/config"
-	"gitlab-mcww-admin.versioncontrol.io/tools/acmeservice/internal/inventory"
 	"gitlab-mcww-admin.versioncontrol.io/tools/acmeservice/internal/model"
 	"gitlab-mcww-admin.versioncontrol.io/tools/acmeservice/internal/store"
 	"gorm.io/gorm"
@@ -45,10 +44,10 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
   acmeservice [serve]
   acmeservice migrate up|down|version
-  acmeservice adminctl account create --slug S --name N --owner SUBJECT [--credits N]
+  acmeservice adminctl account create --slug S --name N --owner SUBJECT
   acmeservice adminctl --account SLUG <noun> <verb> ...
 
-  acmeservice adminctl account   credit --credits N | transfer --owner SUBJECT | member-add --subject S --role NAME
+  acmeservice adminctl account   transfer --owner SUBJECT | member-add --subject S --role NAME
   acmeservice adminctl project   create --slug S --name N | list | delete --slug S
   acmeservice adminctl node      add --project REF --label L [--ipv4 A] [--ipv6 A] | delete --id ID
   acmeservice adminctl domain    create --project REF --name N [--include-wildcard] | list --project REF | delete --id ID
@@ -199,13 +198,6 @@ func cmdAdminctl(args []string) int {
 	return 0
 }
 
-// limitsFrom carries the deployment's quota into the CLI's calls. It is the same
-// value the management API passes, from the same config, which is what keeps the
-// two from diverging (design P7, C13).
-func limitsFrom(cfg config.Config) inventory.Limits {
-	return inventory.Limits{ProjectsPerPersonalAccount: cfg.ProjectsPerPersonalAccount}
-}
-
 func dispatchAdminctl(ctx context.Context, db *gorm.DB, sc store.Scope, cfg config.Config, noun, verb string, args []string) error {
 	out := os.Stdout
 	switch noun + " " + verb {
@@ -214,32 +206,16 @@ func dispatchAdminctl(ctx context.Context, db *gorm.DB, sc store.Scope, cfg conf
 		slug := fs.String("slug", "", "account slug")
 		name := fs.String("name", "", "account name")
 		owner := fs.String("owner", "", "identity-provider subject of the owner")
-		// The opening balance. A team account is created by funding it (design
-		// C8), so there is no zero-credit form of this verb — an account made
-		// with nothing in it is suspended from its first instant, and its owner
-		// would sign in to the pay screen of an account they did not buy.
-		//
-		// It defaults to the smallest offered amount rather than requiring the
-		// flag, because this verb's job is to get a fresh deployment its FIRST
-		// account, before anybody can reach the console to buy one, and a
-		// bootstrap that fails on a missing flag is a bootstrap somebody has to
-		// read the source to perform.
-		credits := fs.Int64("credits", store.CheckoutAmounts[0], "opening credit balance, in EUR")
 		fs.Parse(args)
-		return adminctl.AccountCreate(ctx, db, out, *slug, *name, *owner, *credits, cfg.Monetized)
+		return adminctl.AccountCreate(ctx, db, out, *slug, *name, *owner)
 
-	// The three repair verbs. They exist for an account nobody can get into: an
+	// The two repair verbs. They exist for an account nobody can get into: an
 	// empty roster and an owner nobody can authenticate as, which is the shape
 	// the internal edition's shared account was left in when its membership was
 	// derived from a group claim rather than written down (design C10). Nothing
 	// in the console can mend that — every route into an account requires being
 	// in it — so it lands here, with the rest of the break-glass path. See
 	// internal/adminctl/account.go.
-	case "account credit":
-		fs := flag.NewFlagSet("account credit", flag.ExitOnError)
-		credits := fs.Int64("credits", store.CheckoutAmounts[0], "credit to add, in EUR; one of the offered amounts")
-		fs.Parse(args)
-		return adminctl.AccountCredit(ctx, db, sc, out, *credits)
 	case "account transfer":
 		fs := flag.NewFlagSet("account transfer", flag.ExitOnError)
 		owner := fs.String("owner", "", "identity-provider subject of the new owner")
@@ -257,7 +233,7 @@ func dispatchAdminctl(ctx context.Context, db *gorm.DB, sc store.Scope, cfg conf
 		slug := fs.String("slug", "", "project slug")
 		name := fs.String("name", "", "project name")
 		fs.Parse(args)
-		return adminctl.ProjectCreate(ctx, db, sc, out, limitsFrom(cfg), *slug, *name)
+		return adminctl.ProjectCreate(ctx, db, sc, out, *slug, *name)
 	case "project list":
 		return adminctl.ProjectList(ctx, db, sc, out)
 	case "project delete":

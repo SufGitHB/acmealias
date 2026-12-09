@@ -16,7 +16,7 @@ import { usableAccountGuard } from './features/accounts/account-kind.guard';
  * "may I be here" guard would have to answer them with one sentence:
  *
  *   accountGuard       no account is selected           → the picker (P19)
- *   usableAccountGuard the account is suspended         → the balance and checkout (C5)
+ *   usableAccountGuard the account is suspended         → the suspended notice
  *
  * `roleGuard` in core/ is used by no route, and is kept with its tests: what it checks — a named
  * role in the selected account — is still a thing, it is just not how any of these screens are
@@ -82,7 +82,7 @@ export const routes: Routes = [
     loadComponent: () => import('./features/audit/audit.component').then((m) => m.AuditComponent),
   },
   {
-    // What administers the account: its members, their roles, and its credits (task 6.5).
+    // What administers the account: its members and their roles (task 6.5).
     // Both kinds have it (redesign-ui-idp-kit, "Navigation follows the selected account"): a personal
     // account's settings are its Account tab and a pointer to team accounts.
     path: 'settings',

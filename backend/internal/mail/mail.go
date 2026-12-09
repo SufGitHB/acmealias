@@ -125,7 +125,6 @@ func (id Identity) Validate() error {
 // concerns comes FIRST, and there is no constant prefix identifying us.
 //
 //	Invitation to cloudpowered              not  [acmealias] You have been invited
-//	Credit low: cloudpowered                not  [acmealias] Warning about your credits
 //	Delegation not published: shop.example  not  [acmealias] Action required
 //
 // A prefix spends the most valuable characters in an inbox — the ones visible in
@@ -150,8 +149,7 @@ type Sender interface {
 //
 // There is deliberately no template rendering here and no message bodies: the
 // messages belong to the changes that send them (`account-invitations` the
-// invitation, `metering-and-credits` the credit warning). This is the shape they
-// share (transactional-email task 3.1).
+// invitation). This is the shape they share (transactional-email task 3.1).
 type SMTP struct {
 	Identity Identity
 

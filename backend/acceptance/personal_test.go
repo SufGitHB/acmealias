@@ -3,10 +3,8 @@
 package acceptance
 
 import (
-	"encoding/json"
 	"net/http"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -70,8 +68,8 @@ func TestThePersonalAccountArc(t *testing.T) {
 		t.Fatalf("creating a project in %s's personal account: %v", readOnlyUser, err)
 	}
 	// The domain goes first and the project after it — a project that still
-	// holds one cannot be deleted at all — which is what keeps the five-project
-	// quota clear on a stack kept between runs (design C13). See dropProject.
+	// holds one cannot be deleted at all — which keeps a stack kept between runs
+	// tidy. See dropProject.
 	t.Cleanup(func() { dropProject(t, s, project.ID) })
 
 	// Under example.com because that is the zone the fake internet is
@@ -111,8 +109,8 @@ func TestThePersonalAccountArc(t *testing.T) {
 	// yet (domain-activation A1, A4, task 5.6).
 	//
 	// This is the one place the gate can be proven distinguishable rather than
-	// merely present: the account is personal, so it is funded by definition and
-	// a 402 is impossible; nothing has suspended it, so a 403 is impossible; the
+	// merely present: the account is personal and nothing has suspended it, so a
+	// 403 for suspension is impossible; the
 	// key was minted on this very project, so a 403 for authority is
 	// impossible; and the domain exists, so a 404 is impossible. The only thing
 	// wrong with this request is the state of the domain, and 409 is the only
@@ -121,7 +119,7 @@ func TestThePersonalAccountArc(t *testing.T) {
 	if got := present(t, "/present", key.Key.Identifier, key.Secret, domain.ChallengeName, value, nil); got != http.StatusConflict {
 		t.Fatalf("publishing for %s before its delegation exists: got %d, want 409 — a domain "+
 			"whose CNAME has never been seen is offline, and it is refused as a state "+
-			"problem the customer can fix (409), not as money (402), a suspension (403) or "+
+			"problem the customer can fix (409), not as a suspension (403) or "+
 			"an unknown name (404)", domain.Name, got)
 	}
 	if vals, _, err := txtValues(serviceDNS, alias); err != nil {
@@ -154,100 +152,14 @@ func TestThePersonalAccountArc(t *testing.T) {
 		t.Errorf("%s still answers %v after cleanup", alias, vals)
 	}
 
-	// 6. And the certificate observation, which a personal account gets HALF of
-	// (domain-diagnostics 12.10, G15).
-	//
-	// The state is served to everybody, because the state is what colours the
-	// dot and a feature whose indicator is missing is a feature nobody knows they
-	// have. The HISTORY is a team-account thing, and it is refused HERE rather
-	// than by a console hiding a section it was sent.
-	//
-	// Observations are recorded for this account all the same, which is the part
-	// that is easy to get wrong and expensive to fix: "only record what we show"
-	// is the optimisation somebody will propose, and taking it would mean an
-	// account that upgrades gets a history screen with weeks of nothing in it.
-	// The addresses below are the proof that the rows exist, read through the one
-	// door this account has to them.
+	// 6. And the certificate observation: the state and the history are both
+	// served on a personal account, exactly as on a team one.
 	state := observeDomain(t, s, project.ID, domain.ID)
 	if len(state.Addresses) == 0 {
-		t.Errorf("nothing was observed for %s in a personal account; the recording is not "+
-			"gated on the account kind, only the history read is (G15)", domain.Name)
+		t.Errorf("nothing was observed for %s in a personal account", domain.Name)
 	}
-
-	status, body, err := s.do(http.MethodGet, s.acct("/domains/"+domain.ID+"/certificate/history"), nil)
-	if err != nil {
-		t.Fatalf("reading the observation history in a personal account: %v", err)
-	}
-	if status != http.StatusTeapot {
-		t.Fatalf("the observation history in a personal account: got %d, want 418 — a status "+
-			"nobody else attaches a meaning to, so it cannot be mistaken for unfunded (402), "+
-			"unauthorised (403) or the wrong shape (409): %s", status, body)
-	}
-	// The number carries no meaning; the MESSAGE is the load-bearing half, and a
-	// console renders it unedited. It has to say which kind of account this is
-	// and what the other kind gets — not that something structurally cannot
-	// exist, which is what 409 and store.ErrPersonalAccountHasNoRoster mean and
-	// would tell a customer asking about a certificate that they have no roles.
-	text := strings.ToLower(string(body))
-	if !strings.Contains(text, "personal account") || !strings.Contains(text, "team account") {
-		t.Errorf("the refusal does not name both kinds of account: %s — it is withheld for a "+
-			"commercial reason and has to say so, or it reads as a bug", body)
-	}
-	if strings.Contains(text, "permission") {
-		t.Errorf("the refusal talks about permission: %s — there is nobody in a personal "+
-			"account to ask for a grant, so that message points at a remedy that does not "+
-			"exist", body)
-	}
-}
-
-// TestThePersonalAccountRunsOutOfRoomRatherThanOutOfPermission is design C13's
-// distinction, through the API.
-//
-// A quota and a permission are different questions with different remedies:
-// "there is no room, delete one or move to a team account" against "ask whoever
-// can grant it". Answering both with 403 produces one message that is wrong for
-// whichever case it was not written for — and in a personal account the wrong
-// one is especially wrong, because there is nobody to ask.
-//
-// The NUMBER is deliberately not asserted. It is configuration
-// (ACME_PROJECT_QUOTA, task 3.5a) and a deployment may set it to six; what this
-// asserts is that there IS a ceiling and what hitting it looks like.
-func TestThePersonalAccountRunsOutOfRoomRatherThanOutOfPermission(t *testing.T) {
-	s := mustSignIn(t, keyRotationUser, devPassword)
-	s.selectInto(t, s.personalAccount(t))
-
-	const ceiling = 25 // far above any sane quota; a runaway loop is a failure, not a hang
-	var refusal int
-	var body []byte
-	for i := 0; i < ceiling; i++ {
-		var project projectRef
-		status, raw, err := s.do(http.MethodPost, s.acct("/projects"),
-			map[string]string{"slug": unique("acc-quota"), "name": "Acceptance (quota)"})
-		if err != nil {
-			t.Fatalf("creating project %d: %v", i, err)
-		}
-		if status != http.StatusCreated {
-			refusal, body = status, raw
-			break
-		}
-		if err := json.Unmarshal(raw, &project); err != nil {
-			t.Fatalf("decoding the created project: %v", err)
-		}
-		t.Cleanup(func() {
-			_, _, _ = s.do(http.MethodDelete, s.acct("/projects/"+project.ID), nil)
-		})
-	}
-	switch refusal {
-	case 0:
-		t.Fatalf("a personal account accepted %d projects without a refusal; the quota of "+
-			"design C13 is not being applied", ceiling)
-	case http.StatusConflict:
-		// What it must be: there is no room.
-	case http.StatusForbidden:
-		t.Fatalf("the quota was refused as a PERMISSION (403): %s — in a personal account "+
-			"there is nobody to ask for a grant, so the remedy that message points at does "+
-			"not exist (design C13, task 3.5b)", body)
-	default:
-		t.Fatalf("creating one project too many: got %d, want 409: %s", refusal, body)
+	if history := historyRows(t, s, domain.ID); len(history) == 0 {
+		t.Errorf("the observation history of %s is empty in a personal account, while its state "+
+			"carries %d address(es) — the two read the same rows", domain.Name, len(state.Addresses))
 	}
 }

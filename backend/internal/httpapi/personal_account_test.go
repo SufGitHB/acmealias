@@ -15,8 +15,8 @@ import (
 //
 // It goes through store.EnsurePersonalAccount rather than inserting rows,
 // because the thing under test in this file is the account the production path
-// produces — a fixture that built its own could give it roles, members or a
-// balance that the real one never has.
+// produces — a fixture that built its own could give it roles or members that
+// the real one never has.
 func personalSession(t *testing.T, v *adminEnv, subject string) (*client, model.ID) {
 	t.Helper()
 	ctx := t.Context()
@@ -141,53 +141,17 @@ func TestIntegrationGrantsStayLiveInAPersonalAccount(t *testing.T) {
 	// team-account tests, which go through the same two functions.
 }
 
-// TestIntegrationThePersonalQuotaIsRoomAndNotPermission is design C13.
-//
-// Two things are asserted and the second is the one that is easy to lose. The
-// quota fires — five is five. And it fires as a QUOTA: 409 with a message about
-// room, returned to a caller who holds every grant there is, so it cannot be
-// mistaken for a permission the caller might go and ask somebody for.
-func TestIntegrationThePersonalQuotaIsRoomAndNotPermission(t *testing.T) {
+// TestIntegrationAPersonalAccountHasNoProjectLimit: the two kinds differ in
+// membership only, so a personal account holds as many projects as a team one.
+func TestIntegrationAPersonalAccountHasNoProjectLimit(t *testing.T) {
 	v := newAdminEnv(t)
-	// The quota is configuration (task 3.5a), so the test sets it rather than
-	// asserting a constant. Three, not five, because what is under test is that
-	// the configured number is the one enforced.
-	v.opts.Config.ProjectsPerPersonalAccount = 3
-	v.reregister(t)
-
-	cl, accountID := personalSession(t, v, "quota")
+	cl, accountID := personalSession(t, v, "roomy")
 	acct := "/api/v1/accounts/" + accountID.String()
 
-	for i := range 3 {
+	for i := range 6 {
 		body := `{"slug":"p` + string(rune('a'+i)) + `","name":"P"}`
 		if rec := cl.do(http.MethodPost, acct+"/projects", body); rec.Code != http.StatusCreated {
-			t.Fatalf("project %d: %d %s, want 201", i, rec.Code, rec.Body.String())
-		}
-	}
-	rec := cl.do(http.MethodPost, acct+"/projects", `{"slug":"pd","name":"P"}`)
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("the fourth project in an account limited to three: %d %s, want 409 — a lack of room, not of authority",
-			rec.Code, rec.Body.String())
-	}
-	var body ErrorBody
-	decode(t, rec, &body)
-	if strings.Contains(strings.ToLower(body.Message), "permitted") || strings.Contains(strings.ToLower(body.Message), "permission") {
-		t.Fatalf("the refusal %q reads as a permission failure; the caller holds every grant there is", body.Message)
-	}
-	if !strings.Contains(body.Message, "team account") {
-		t.Fatalf("the refusal %q does not say what would resolve it", body.Message)
-	}
-
-	// A TEAM account has no project quota at all: credit is its only limit, and
-	// capping projects on top of metering would charge twice for the same
-	// growth. The fixture account already holds one project, so this takes it
-	// past the personal limit.
-	team := v.session("admin", roleAdmin)
-	teamAcct := "/api/v1/accounts/" + v.sc.AccountID().String()
-	for i := range 5 {
-		body := `{"slug":"t` + string(rune('a'+i)) + `","name":"T"}`
-		if rec := team.do(http.MethodPost, teamAcct+"/projects", body); rec.Code != http.StatusCreated {
-			t.Fatalf("team project %d: %d %s, want 201 — a team account has no project quota", i, rec.Code, rec.Body.String())
+			t.Fatalf("project %d in a personal account: %d %s, want 201", i, rec.Code, rec.Body.String())
 		}
 	}
 }
@@ -269,23 +233,15 @@ func TestIntegrationEveryUserHasSomewhereToWork(t *testing.T) {
 	if listed[0].ID != accountID || listed[0].Kind != model.AccountKindPersonal {
 		t.Fatalf("the one account offered is %+v, want their personal account", listed[0])
 	}
-	if listed[0].Credits != 0 || listed[0].Suspended {
-		t.Fatalf("a personal account is shown as %+v; it is free and always usable", listed[0])
+	if listed[0].Suspended {
+		t.Fatalf("a personal account is shown as %+v; it is always usable", listed[0])
 	}
 }
 
-// TestIntegrationCertificateHistoryIsATeamFeature: the current state colours a
-// dot in every account, and the history under it is part of a team account
-// (design G15).
-//
-// The refusal is the SERVICE's and not the console's — a dialog that merely
-// hid a section it had been sent would be a gate anyone with a browser could
-// open. And it is 418: not 403, because the caller's authority is fine; not
-// 402, because nothing is unpaid; not 409, because the account is not the wrong
-// SHAPE for the question — an account of one could perfectly well have a
-// history, it is simply not sold one. What carries that is the message, since
-// 418 is a status client libraries are entitled to find meaningless.
-func TestIntegrationCertificateHistoryIsATeamFeature(t *testing.T) {
+// TestIntegrationCertificateHistoryIsReadableOnAPersonalAccount: the current
+// state and the history under it are served on every account, personal or
+// team.
+func TestIntegrationCertificateHistoryIsReadableOnAPersonalAccount(t *testing.T) {
 	v := newAdminEnv(t)
 	cl, accountID := personalSession(t, v, "solitary")
 	acct := "/api/v1/accounts/" + accountID.String()
@@ -312,19 +268,7 @@ func TestIntegrationCertificateHistoryIsATeamFeature(t *testing.T) {
 			rec.Code, rec.Body.String())
 	}
 
-	rec = cl.do(http.MethodGet, cert+"/history", "")
-	if rec.Code != http.StatusTeapot {
-		t.Fatalf("certificate history in a personal account: %d %s, want 418", rec.Code, rec.Body.String())
-	}
-	// The number is not where the meaning lives, so the body has to carry it.
-	var body ErrorBody
-	decode(t, rec, &body)
-	if !strings.Contains(body.Message, "team account") {
-		t.Errorf("the refusal reads %q; it has to say what is withheld and why, because a client "+
-			"library is entitled to make nothing of a 418", body.Message)
-	}
-	if strings.Contains(body.Message, "roles") || strings.Contains(body.Message, "members") {
-		t.Errorf("the refusal borrowed the roster's message: %q — nothing about a certificate "+
-			"history is about people", body.Message)
+	if rec := cl.do(http.MethodGet, cert+"/history", ""); rec.Code != http.StatusOK {
+		t.Fatalf("certificate history in a personal account: %d %s, want 200", rec.Code, rec.Body.String())
 	}
 }

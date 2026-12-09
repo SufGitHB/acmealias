@@ -100,7 +100,7 @@ func scopedDB(t *testing.T) (*gorm.DB, store.Scope) {
 	if err != nil {
 		t.Fatalf("create owner: %v", err)
 	}
-	acc, err := store.CreateAccountWithOwner(ctx, db, "inventory-fixture", "Fixture", owner.ID, 25, true)
+	acc, err := store.CreateAccountWithOwner(ctx, db, "inventory-fixture", "Fixture", owner.ID)
 	if err != nil {
 		t.Fatalf("create account: %v", err)
 	}
@@ -126,7 +126,7 @@ func testSubject(sc store.Scope) authz.Subject {
 func projectFixture(t *testing.T, db *gorm.DB, sc store.Scope, slug string) model.ID {
 	t.Helper()
 	ctx := context.Background()
-	p, err := CreateProject(ctx, db, sc, testSubject(sc), Limits{}, slug, "Project "+slug)
+	p, err := CreateProject(ctx, db, sc, testSubject(sc), slug, "Project "+slug)
 	if err != nil {
 		t.Fatalf("create project: %v", err)
 	}
@@ -390,7 +390,7 @@ func TestIntegrationAnotherTenantsDomainIsRefusedWithoutNamingThem(t *testing.T)
 	if err != nil {
 		t.Fatalf("create the second owner: %v", err)
 	}
-	acc, err := store.CreateAccountWithOwner(ctx, db, "second-tenant", "Second", owner.ID, 25, true)
+	acc, err := store.CreateAccountWithOwner(ctx, db, "second-tenant", "Second", owner.ID)
 	if err != nil {
 		t.Fatalf("create the second account: %v", err)
 	}
@@ -444,13 +444,13 @@ func TestIntegrationAProjectSlugIsUniquePerAccountAndNotGlobally(t *testing.T) {
 	db, sc := scopedDB(t)
 	ctx := context.Background()
 
-	if _, err := CreateProject(ctx, db, sc, testSubject(sc), Limits{}, "prod", "Production"); err != nil {
+	if _, err := CreateProject(ctx, db, sc, testSubject(sc), "prod", "Production"); err != nil {
 		t.Fatalf("create the first prod: %v", err)
 	}
 
 	// The same name again, in the SAME account, is still refused: within one
 	// customer's inventory a slug names one thing.
-	if _, err := CreateProject(ctx, db, sc, testSubject(sc), Limits{}, "prod", "Production Again"); err == nil {
+	if _, err := CreateProject(ctx, db, sc, testSubject(sc), "prod", "Production Again"); err == nil {
 		t.Error("a second `prod` in the same account was accepted, want a refusal — " +
 			"within an account a slug names one project")
 	}
@@ -461,7 +461,7 @@ func TestIntegrationAProjectSlugIsUniquePerAccountAndNotGlobally(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create second owner: %v", err)
 	}
-	acc2, err := store.CreateAccountWithOwner(ctx, db, "inventory-second", "Second", other.ID, 25, true)
+	acc2, err := store.CreateAccountWithOwner(ctx, db, "inventory-second", "Second", other.ID)
 	if err != nil {
 		t.Fatalf("create second account: %v", err)
 	}
@@ -469,7 +469,7 @@ func TestIntegrationAProjectSlugIsUniquePerAccountAndNotGlobally(t *testing.T) {
 	if err != nil {
 		t.Fatalf("scope for the second account: %v", err)
 	}
-	if _, err := CreateProject(ctx, db, sc2, testSubject(sc2), Limits{}, "prod", "Production"); err != nil {
+	if _, err := CreateProject(ctx, db, sc2, testSubject(sc2), "prod", "Production"); err != nil {
 		t.Fatalf("a second account could not call its project `prod`: %v — "+
 			"a slug is unique per account, and one customer must not consume a "+
 			"name out of every other customer's namespace", err)

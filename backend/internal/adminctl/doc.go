@@ -23,28 +23,24 @@
 // account on a fresh deployment — a job that had no owner once the migration
 // stopped seeding one.
 //
-// AccountCreate makes a TEAM account, and it funds it in the same breath,
-// because a team account works only while its balance is above zero (design C3)
-// and one created empty would be suspended from the moment it existed. In the
-// console the same act is a purchase; --credits is what stands in for that on a
-// deployment where nobody can reach the console yet (design C8).
+// AccountCreate makes a TEAM account, with the named subject as its owner and
+// first member. In the console the same act is "Create team account"; this verb
+// is what stands in for it on a deployment where nobody can reach the console
+// yet.
 //
-// AccountCredit, AccountTransfer and AccountMemberAdd are the repair verbs. They
-// exist for the state an UPGRADE leaves behind rather than for day-to-day
+// AccountTransfer and AccountMemberAdd are the repair verbs. They exist for the state an UPGRADE leaves behind rather than for day-to-day
 // administration: an upgrade leaves the internal edition's shared account as a
 // team account whose owner is a stand-in nobody can authenticate as and whose
 // roster is empty, because membership used to be derived from a group claim
 // rather than written down (design C10). The console cannot mend that by
 // construction — every route into an account requires already being in it — so
-// the repair belongs with the rest of the break-glass path. They are also what
-// restores a suspended account when nobody can reach checkout.
+// the repair belongs with the rest of the break-glass path.
 //
 // There is no verb that makes a PERSONAL account, and there never will be: a
 // user has one because they are a user, materialized at their first sign-in
-// (design C1). Nothing here can create one, and neither the transfer nor the
-// credit will touch one — store.TransferOwnership and store.Credit both refuse
-// it, and the schema's accounts_kind_is_immutable trigger is the floor under
-// the first.
+// (design C1). Nothing here can create one, and the transfer will not touch
+// one — store.TransferOwnership refuses it, and the schema's
+// accounts_kind_is_immutable trigger is the floor under that.
 //
 // That confinement is real but it is not a security boundary against the person
 // running the CLI. The authority behind a CLI change is "had the connection

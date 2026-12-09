@@ -35,13 +35,3 @@ Challenge answering SHALL continue across the move.
 - **WHEN** a project is moved
 - **THEN** the CNAME the customer published still resolves to the same alias, and challenges are
   still answered
-
-### Requirement: A destination's limits apply to what arrives
-
-A project arriving in an account SHALL be subject to that account's project limit as though it had
-been created there.
-
-#### Scenario: A move cannot exceed the destination's quota
-
-- **WHEN** a project is moved into an account already holding its maximum
-- **THEN** the move is refused

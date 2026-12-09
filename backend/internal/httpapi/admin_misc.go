@@ -42,14 +42,6 @@ type meView struct {
 	SignedInAt        time.Time `json:"signedInAt"`
 	ExpiresAt         time.Time `json:"expiresAt"`
 
-	// Monetized tells the console whether this deployment charges for anything.
-	// It rides on /me rather than on each account because it is a fact about the
-	// DEPLOYMENT, not about an account — every account in an unmonetized service
-	// is unmonetized — and because the console needs it before an account is
-	// selected, to decide whether the upgrade screen offers a purchase or a
-	// creation.
-	Monetized bool `json:"monetized"`
-
 	// Staff says whether the caller's groups name a configured admin group
 	// (staff-activity D4), and StaffConsoleURL is where the staff console is —
 	// set only when Staff is true AND a staff host is configured, so nobody
@@ -70,7 +62,6 @@ func (a *admin) me(c echo.Context) error {
 		Groups: []string(sess.Groups), Roles: []string{},
 		Permissions: []string{},
 		SignedInAt:  sess.CreatedAt, ExpiresAt: sess.ExpiresAt,
-		Monetized: a.opts.Config.Monetized,
 		// Which account this session is acting in, so the console knows what to
 		// put in the path without a second request — and knows to render the
 		// picker when the answer is none (design P19).
@@ -96,20 +87,12 @@ func (a *admin) me(c echo.Context) error {
 			v.Permissions = authz.PermittedInAccount(subj)
 		case errors.Is(err, store.ErrAccountSuspended):
 			// A SUSPENDED selection is the second thing that must not become an
-			// error here, and it is a newer trap than the empty one above.
-			// Design C4 lets the owner of a suspended account select it — that
-			// is the only way anybody can ever pay for one — and C5 says what
-			// they then see is the balance and checkout. But the shell that
-			// renders that screen starts by asking /me who it is talking to, and
-			// subjectWithRoles goes through a.scope(), which refuses a suspended
-			// account with 402. So the owner who did the one thing the design
-			// tells them to do got a console with no identity and no navigation.
-			//
-			// The authority is left EMPTY rather than invented: there genuinely
-			// is none in a suspended account — every scoped route still refuses
-			// it — so an empty Permissions is the true answer and not a
-			// concession. The console greys everything out and offers checkout,
-			// which is the screen C5 asks for.
+			// error here. An account can be suspended by the operator while a
+			// session has it selected, and the console starts by asking /me who
+			// it is talking to: refusing here would leave a console with no
+			// identity and no navigation, rather than one that can say the
+			// account is suspended and offer the picker. The authority is left
+			// EMPTY, because there genuinely is none in a suspended account.
 		default:
 			return err
 		}

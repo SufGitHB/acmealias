@@ -109,7 +109,6 @@ services:
       # person in it could mint a team account. Everybody still gets a personal
       # account on first sign-in; team accounts come from `adminctl`.
       ACME_ALLOW_ACCOUNT_CREATION: ${ACME_ALLOW_ACCOUNT_CREATION:-false}
-      ACME_MONETIZED: ${ACME_MONETIZED:-false}
 
       # Invitations are mailed. Without a relay they are created and never sent.
       ACME_MAIL_FROM: ${MAIL_FROM:-}

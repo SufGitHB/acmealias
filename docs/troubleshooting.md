@@ -143,8 +143,9 @@ minutes for the background check or press **Check now** on the domain's row in t
 the delegation has been seen the domain stays active permanently — a later `409` is never a
 domain that was switched off, only one that was never switched on.
 
-Distinguish it from its neighbours by the status alone: `402` is an account that cannot pay,
-`403` is a suspended account or a key without the grant, `409` is this.
+Distinguish it from its neighbours by the status alone: `403` is an account the operator has
+suspended (the message says so, and that the key is valid) or a key without the grant, `409` is
+this.
 
 ### 400 from acmeservice
 
@@ -246,7 +247,7 @@ the group the staff application is bound to. Since the staff activity release th
 
 ### Mail that is sent but never arrives
 
-A person says they never got an invitation, a credit warning, or a password reset — and the logs
+A person says they never got an invitation or a password reset — and the logs
 show the message went out without an error.
 
 **Take that report seriously; there is no error to find.** A message whose sending host is
@@ -255,7 +256,7 @@ accepted by the receiver and filed as spam. It is not bounced, nothing is retrie
 any kind comes back to us. The first and only report is the person saying it never arrived.
 
 Two senders send on this domain: the identity provider (signing in — verification, recovery) and
-this service (the product — invitations, credit warnings, delegation notices). They run on
+this service (the product — invitations, delegation notices). They run on
 different hosts, so **both** must be covered, and covering one is the usual mistake.
 
 Check, in this order:

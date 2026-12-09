@@ -128,14 +128,6 @@ type ChallengeOptions struct {
 	// (ACME_CHALLENGE_LIFETIME).
 	Lifetime time.Duration
 
-	// Monetized is config.Config.Monetized: whether an account's balance gates
-	// anything. It reaches this handler because the funding check on /present is
-	// one of the four places store.Usable is asked, and an unmonetized
-	// deployment must not refuse a renewal for a balance nobody was asked to
-	// pay. Zero value false, which is the safe direction here: a deployment that
-	// forgets to set it serves challenges rather than refusing them.
-	Monetized bool
-
 	// Metrics, when set, receives a counter of submitted name forms
 	// (fqdn_form="alias"|"challenge") registered on its Registry. nil records
 	// nothing.
@@ -299,44 +291,34 @@ const (
 	challengeWithdraw = authz.ActionChallengeWithdraw
 )
 
-// errUnfunded is the 402 for a key that is valid, permitted, and anchored to an
-// account that does not work (design C7, task 4.4).
+// errSuspended is the 403 for a key that is valid, permitted, and anchored to an
+// account the operator of this service has suspended (design C7, task 4.4).
 //
-// 402 Payment Required, and NOT 401 or 403, is the whole point of this error
-// existing separately. A 401 sends an operator to look at their API key, which
-// is not the problem — the key authenticated, and the grant evaluation passed.
-// A 403 sends them to look at the key's grants, which are also fine. The thing
-// that is wrong is upstream of both and is not something the machine holding the
-// key can fix, so the status has to say so; this is one of the few genuinely
-// correct uses of 402.
-//
-// Unlike the errors around it this is built per request rather than being a
-// package-level value, because the message names the account and the reason. The
-// response lands in the logs of a machine whose owner has to understand it
-// without reading our documentation, and "payment required" with no subject is
-// not something anybody can act on.
-func errUnfunded(acc *model.Account, reason string) *echo.HTTPError {
+// It is kept apart from the 401 and the grant 403 because neither the key nor
+// its grants are the problem, and the message must say so: it lands in the logs
+// of a machine whose owner has to understand it without reading our
+// documentation, so it names the account and the remedy.
+func errSuspended(acc *model.Account, reason string) *echo.HTTPError {
 	label := "the account this key belongs to"
 	if acc != nil && acc.Slug != "" {
 		label = "account " + acc.Slug
 	}
-	return echo.NewHTTPError(http.StatusPaymentRequired,
+	return echo.NewHTTPError(http.StatusForbidden,
 		label+" cannot publish challenges: "+reason+
-			". The API key is valid and permitted; add credit to the account and retry.")
+			". The API key is valid and permitted; contact the operator of this service.")
 }
 
 // errNotActivated is the 409 for a domain whose delegation has never been seen
 // (domain-activation A4, task 3.2).
 //
-// 409 Conflict, and not 402, 403 or 404, because it is the only status that
+// 409 Conflict, and not 403 or 404, because it is the only status that
 // says what is actually true: the request is well-formed, the credential
 // authenticated, the grant permitted it, and the account is fine — the resource
 // is simply not in a state that allows the operation. Each of the four refusals
 // on this path sends its reader somewhere different, and sharing a status is
 // how an operator ends up rotating a key over a missing CNAME:
 //
-//	402  the account cannot pay              →  add credit
-//	403  suspended, or the key lacks a grant →  talk to us, or fix the grant
+//	403  suspended, or the key lacks a grant →  contact the operator, or fix the grant
 //	409  the delegation has never been seen  →  publish the record below
 //
 // Built per request rather than being a package-level value, because the whole
@@ -523,8 +505,8 @@ func (h *challenge) resolve(c echo.Context, action string, decode func(*http.Req
 	// authenticated. Putting it in present() alone would leave /cleanup working
 	// for an account that cannot publish, which is a strange half-service.
 	//
-	// A personal account never fails this, because it has no balance to run out
-	// of (C3), and store.Usable is the one place that is decided.
+	// A personal account never fails this today; store.Usable is the one place
+	// that is decided.
 	//
 	// Refusing does NOT withdraw what is already published. Values that are live
 	// expire on the usual schedule, which is what makes this refusal soft in the
@@ -537,14 +519,14 @@ func (h *challenge) resolve(c echo.Context, action string, decode func(*http.Req
 			slog.String("fqdn", name), slog.Any("error", err))
 		return nil, errStorage
 	}
-	if !store.Usable(acc, h.opts.Monetized) {
-		reason := store.SuspensionReason(acc, h.opts.Monetized)
+	if !store.Usable(acc) {
+		reason := store.SuspensionReason(acc)
 		// Logged through the same outcome record as an authorization refusal so
 		// it appears in the same place an operator already looks, with a reason
 		// string that is deliberately NOT the authz vocabulary — nothing was
 		// refused on authority here.
 		h.refuse(ctx, key, name, form, "account not usable: "+reason)
-		return nil, errUnfunded(acc, reason)
+		return nil, errSuspended(acc, reason)
 	}
 	// The fourth check, and the last thing that happens before any write
 	// (domain-activation task 3.1). A domain is offline until a check has seen
@@ -705,9 +687,8 @@ func (h *challenge) update(c echo.Context) error {
 // acme-dns's POST /register is UNAUTHENTICATED and creates an account and a
 // subdomain on demand. That is right for acme-dns, which is a single-purpose
 // daemon somebody runs for themselves. It is exactly wrong here: this service
-// has accounts that are bought, quotas that bound them, domains added
-// deliberately and an activation gate before any of it answers. An
-// unauthenticated endpoint that mints inventory is the precise shape
+// has accounts with members and roles, domains added deliberately and an
+// activation gate before any of it answers. An unauthenticated endpoint that mints inventory is the precise shape
 // `tenancy-and-permissions` and `personal-and-team-accounts` exist to prevent,
 // and adding one for protocol fidelity would hand away the whole model to
 // satisfy a client that does not need it.

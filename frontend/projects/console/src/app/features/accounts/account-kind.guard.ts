@@ -30,15 +30,14 @@ export const teamAccountGuard: CanActivateFn = (_route, state) => {
 };
 
 /**
- * Sends the member of a suspended account to the one screen a suspended account has (design C5).
+ * Sends the member of a suspended account to the one screen a suspended account has.
  *
- * A suspended team account refuses every scoped route with 402, so without this every screen
- * would render its own version of the same payment refusal. One redirect, to the one screen that
- * can resolve it — the same shape as the account guard, for the same reason.
+ * A suspended team account refuses every scoped route with 403, so without this every screen
+ * would render its own version of the same refusal. One redirect, to the one screen that says
+ * what happened — the same shape as the account guard, for the same reason.
  *
- * Only the owner can reach a suspended account at all: selection is refused for anybody else
- * (C4). The guard does not check ownership, because what it is deciding is which screen to show,
- * and the answer is the same one either way — it says different things to the two of them.
+ * The service refuses to select a suspended account, so this is what a session sees when the
+ * suspension lands while the account is already selected.
  */
 export const usableAccountGuard: CanActivateFn = () => {
   const accounts = inject(AccountsService);

@@ -131,11 +131,8 @@ func Run(ctx context.Context, db *gorm.DB, opts Options, log *slog.Logger) {
 // worst a race costs is one duplicated handshake — which is also why nothing
 // downstream believes a single observation (G14).
 //
-// NOTHING HERE READS THE ACCOUNT KIND, and that is on purpose. History is
-// recorded for personal and team accounts alike, even though only a team account
-// may read it back (G15): "only record what we show" is the optimisation
-// somebody will propose, and taking it would mean that upgrading an account
-// produces a feature with no data in it for weeks. The gate belongs on the read.
+// NOTHING HERE READS THE ACCOUNT KIND: history is recorded, and read back, for
+// personal and team accounts alike.
 func Pass(ctx context.Context, db *gorm.DB, opts Options, log *slog.Logger) (seen, observed int, err error) {
 	timeout := opts.HandshakeTimeout
 	if timeout <= 0 {

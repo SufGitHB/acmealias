@@ -249,34 +249,11 @@ func (observationBlock) Defaults() map[string]any {
 	}
 }
 
-// limitsBlock is how much of the service one account may have. Account
-// creation is here rather than under oidc because it answers the same
-// question as the quota — how many of these come into existence — and not the
-// question of who someone is.
+// limitsBlock is what a deployment lets an ordinary user do. Account
+// creation is here rather than under oidc because it answers how many of these
+// come into existence, and not the question of who someone is.
 type limitsBlock struct {
-	// ProjectsPerPersonalAccount is personal-and-team-accounts C13's quota.
-	// It is configuration and not a constant because it is a pricing
-	// decision, pricing changes on a different clock from deployments, and
-	// the first time one customer needs six is the day a constant becomes a
-	// migration. Team accounts have no project quota at all; credit is their
-	// only limit, so nothing here applies to them.
-	//
-	// It is read now. G7 put it in the schema and deliberately left it
-	// inert, saying that the change which ENFORCES the quota is the one that
-	// carries it onto the runtime Config and names its override; this is that
-	// change (task 3.5a). toConfig projects it, and ACME_PROJECT_QUOTA is the
-	// flat override beside the nested ACME_LIMITS_PROJECTS_PER_PERSONAL_ACCOUNT
-	// the schema resolves on its own.
-	ProjectsPerPersonalAccount int `koanf:"projects_per_personal_account"`
-
 	AllowAccountCreation bool `koanf:"allow_account_creation"`
-
-	// Monetized: whether a balance gates anything. See config.Config.Monetized
-	// for what it does and what was rejected. In `limits` because it is the
-	// block that already holds the other question of the same shape — what a
-	// deployment lets an ordinary user do — and a block of its own for one
-	// boolean would be a section nobody finds.
-	Monetized bool `koanf:"monetized"`
 
 	// The three invitation limits (account-invitations V9).
 	//
@@ -312,7 +289,6 @@ type limitsBlock struct {
 // accounts in a day.
 func (limitsBlock) Defaults() map[string]any {
 	return map[string]any{
-		"projects_per_personal_account":    5,
 		"invitations_per_account_per_hour": 20,
 		"invitations_per_address_per_day":  3,
 		"invitation_resend_interval":       time.Hour,
@@ -419,9 +395,7 @@ func (f fileConfig) toConfig() Config {
 		DatabaseURL:    f.Database.URL,
 		MigrateOnStart: f.Database.MigrateOnStart,
 
-		AllowAccountCreation:       f.Limits.AllowAccountCreation,
-		Monetized:                  f.Limits.Monetized,
-		ProjectsPerPersonalAccount: f.Limits.ProjectsPerPersonalAccount,
+		AllowAccountCreation: f.Limits.AllowAccountCreation,
 
 		InvitationsPerAccountPerHour: f.Limits.InvitationsPerAccountPerHour,
 		InvitationsPerAddressPerDay:  f.Limits.InvitationsPerAddressPerDay,
@@ -569,8 +543,6 @@ var envBindings = []envBinding{
 	{"ACME_OBSERVATION_RETENTION", "observation.retention", kindDuration},
 
 	{"ACME_ALLOW_ACCOUNT_CREATION", "limits.allow_account_creation", kindBool},
-	{"ACME_MONETIZED", "limits.monetized", kindBool},
-	{"ACME_PROJECT_QUOTA", "limits.projects_per_personal_account", kindInt},
 	{"ACME_INVITATIONS_PER_ACCOUNT_PER_HOUR", "limits.invitations_per_account_per_hour", kindInt},
 	{"ACME_INVITATIONS_PER_ADDRESS_PER_DAY", "limits.invitations_per_address_per_day", kindInt},
 	{"ACME_INVITATION_RESEND_INTERVAL", "limits.invitation_resend_interval", kindDuration},

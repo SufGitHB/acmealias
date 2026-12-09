@@ -74,7 +74,6 @@ type accountView struct {
 	Kind            string `json:"kind"`
 	Selected        bool   `json:"selected"`
 	Owner           bool   `json:"owner"`
-	Credits         int64  `json:"credits"`
 	Suspended       bool   `json:"suspended"`
 	SuspendedReason string `json:"suspendedReason"`
 }
@@ -141,12 +140,6 @@ func (s *session) selectInto(t *testing.T, account accountView) {
 	s.account = account.ID
 }
 
-// trySelect is selectInto without the assertion: the status, for the tests whose
-// subject is the refusal (a suspended account answers 402).
-func (s *session) trySelect(account accountView) (int, []byte, error) {
-	return s.do(http.MethodPost, "/api/v1/accounts/"+account.ID+"/select", nil)
-}
-
 func slugs(as []accountView) []string {
 	out := make([]string, 0, len(as))
 	for _, a := range as {
@@ -160,19 +153,15 @@ func slugs(as []accountView) []string {
 // psql runs one statement in the stack's database as the SUPERUSER, and every
 // call is a fixture rather than an assertion.
 //
-// THIS IS DELIBERATELY THE ONLY DOOR OF ITS KIND, and both of its users below
-// exist because the service has no surface for what they do — not because a
-// surface would have been inconvenient to drive:
+// THIS IS DELIBERATELY THE ONLY DOOR OF ITS KIND, and its user below exists
+// because the service has no surface for what it does — not because a surface
+// would have been inconvenient to drive:
 //
 //   - a membership cannot be created from outside the account. Adding a member
 //     needs an unrestricted member of that account already signed in, and the
 //     seeded account's owner is a stand-in subject nobody can sign in as. That
 //     gap is what `account-invitations` is for; until it lands, and until
 //     adminctl grows a verb for it, there is nothing to drive.
-//   - nothing spends credit. The ledger is `metering-and-credits`; a balance
-//     today only ever goes up, so an account cannot be brought to zero by using
-//     it. internal/httpapi/funding_test.go writes the column for the same reason
-//     and says so in the same words.
 //
 // The superuser is used because PostgreSQL exempts superusers from row-level
 // security, and every table here is policied. That is exactly why the SERVICE
@@ -223,13 +212,6 @@ func joinAccount(t *testing.T, accountSlug, subject, role string) {
 			"does %s still seed the four default roles?)",
 			subject, accountSlug, role, got, subject, accountSlug)
 	}
-}
-
-// setCredits writes an account's balance directly. See psql: nothing spends
-// credit yet, so this is the only way to reach zero (design C3).
-func setCredits(t *testing.T, accountID string, credits int64) {
-	t.Helper()
-	psql(t, fmt.Sprintf("update accounts set credits = %d where id = '%s'", credits, accountID))
 }
 
 // unique makes a name no other run of this suite has used, for the accounts,

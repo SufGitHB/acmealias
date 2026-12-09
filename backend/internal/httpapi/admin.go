@@ -83,8 +83,8 @@ type AdminOptions struct {
 
 	// Mail is how a handler sends a transactional message. Nothing here sends
 	// one yet: the messages belong to the changes that send them —
-	// `account-invitations` the invitation, `metering-and-credits` the credit
-	// warning — and transactional-email owns only the shape (task 3.1).
+	// `account-invitations` the invitation — and transactional-email owns only
+	// the shape (task 3.1).
 	//
 	// nil becomes mail.Discard, so a handler written later can call it
 	// unconditionally. That is the point: the alternative is every send site
@@ -231,19 +231,6 @@ func RegisterAdmin(e *echo.Echo, o AdminOptions) error {
 	sec.POST("/accounts", a.createAccount)
 	sec.POST("/accounts/:accountId/select", a.selectAccount)
 
-	// Checkout is here rather than under the account-scoped group below, and the
-	// placement is the decision rather than an oversight (design C4, C5, task
-	// 5.1). Everything under that group resolves a scope, and resolving a scope
-	// refuses a suspended account — which is precisely the account whose owner
-	// needs this route. Under `acct` it would be the one way to fix a suspended
-	// account, gated on the account not being suspended.
-	//
-	// What gates it instead is ownership, checked in the handler. The offer is
-	// readable with no account selected because the "Add account" screen renders
-	// it before there is an account.
-	sec.GET("/checkout/amounts", a.checkoutOffer)
-	sec.POST("/accounts/:accountId/checkout", a.checkout)
-
 	// Invitations, the invitee's half — and the reason this list is now longer
 	// than the four operations P19 named.
 	//
@@ -307,10 +294,8 @@ func RegisterAdmin(e *echo.Echo, o AdminOptions) error {
 	acct.PATCH("/domains/:id", a.updateDomain)
 	// What we saw when we last shook hands with each of this domain's addresses,
 	// and the same thing over time. Both are reads of what the observer already
-	// recorded — neither dials anything (domain-diagnostics 5.2, 5.3).
-	//
-	// The history is refused on a personal account, in the SERVICE rather than
-	// by the console hiding a section it was sent (G15).
+	// recorded — neither dials anything (domain-diagnostics 5.2, 5.3). Both are
+	// served on every account.
 	acct.GET("/domains/:id/certificate", a.getDomainCertificate)
 	acct.GET("/domains/:id/certificate/history", a.getDomainCertificateHistory)
 	// The acme-dns credentials file for one domain (acme-dns-protocol N3).
@@ -372,9 +357,8 @@ func RegisterAdmin(e *echo.Echo, o AdminOptions) error {
 	acct.DELETE("/invitations/:id", a.revokeInvitation)
 	acct.POST("/invitations/:id/resend", a.resendInvitation)
 
-	// Transfer IS scoped, unlike checkout: handing over an account is something
-	// its owner does to a working account, and an owner who cannot pay for it
-	// has nothing to hand over yet.
+	// Transfer is scoped: handing over an account is something its owner does
+	// to a working account.
 	acct.POST("/transfer", a.transferAccount)
 
 	// Sessions belong to a person rather than to an account, so they are not
@@ -413,14 +397,6 @@ type admin struct {
 
 func (a *admin) db() *gorm.DB      { return a.opts.DB }
 func (a *admin) log() *slog.Logger { return a.opts.Log }
-
-// limits is the configured room an account has, handed to internal/inventory on
-// every call that can be refused for lack of it (design C13). It is read off the
-// effective config per request rather than captured once, so a reload takes
-// effect without a restart — the same property the funding check has.
-func (a *admin) limits() inventory.Limits {
-	return inventory.Limits{ProjectsPerPersonalAccount: a.opts.Config.ProjectsPerPersonalAccount}
-}
 
 func (a *admin) planOptions() inventory.PlanOptions {
 	return inventory.PlanOptions{Zone: a.opts.Config.Zone, CAAIssuers: a.opts.Config.CAAIssuers}
@@ -483,13 +459,14 @@ func (a *admin) mutate(c echo.Context, fn func(tx *gorm.DB) ([]authz.Event, erro
 	return a.mutateAs(c, sc, roles, fn)
 }
 
-// mutateAs is mutate for the two callers that cannot let it resolve their scope
-// and their roles: checkout in an account that has none yet, and checkout in an
-// account so suspended that a.scope() refuses it (design C4, C8).
+// mutateAs is mutate for the callers that cannot let it resolve their scope and
+// their roles: an invitee accepting or declining, who is not yet a member of the
+// account the entry belongs to, and a rate refusal recorded for an invitation
+// that was never created.
 //
 // Splitting it out rather than making mutate's resolution conditional keeps the
 // dangerous half explicit — a caller here is SAYING which account it is writing
-// into, and the two that do say it are the two that had no other way to.
+// into, and the ones that do say it are the ones that had no other way to.
 // Everything else must keep going through mutate, where the account is a
 // property of the caller rather than an argument.
 func (a *admin) mutateAs(c echo.Context, sc store.Scope, roles []string, fn func(tx *gorm.DB) ([]authz.Event, error)) error {
@@ -502,7 +479,7 @@ func (a *admin) mutateAs(c echo.Context, sc store.Scope, roles []string, fn func
 // It resolves no scope, and that is the fix rather than a shortcut. The session
 // routes were going through a.mutate, which resolves the caller's account — so
 // "sign me out everywhere" answered 409 no_account_selected from the picker,
-// which since task 2.2 is the state every sign-in begins in, and 402 from a
+// which since task 2.2 is the state every sign-in begins in, and 403 from a
 // suspended account. "My laptop was stolen" is exactly the moment somebody is
 // sitting at the picker, and it was the one moment the button did not work.
 //

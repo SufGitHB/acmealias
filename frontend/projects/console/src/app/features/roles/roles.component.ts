@@ -607,9 +607,9 @@ export class RolesComponent implements OnInit {
     if (!m.roleId) return true;
     const role = this.roles().find((r) => r.id === m.roleId);
     if (!role?.unrestricted) return true;
-    // The owner never leaves the unrestricted role: they are billed for the account and would
-    // otherwise be paying for something they could no longer administer, invite into, or read the
-    // roster of. The way out is a transfer, not a removal.
+    // The owner never leaves the unrestricted role: they own the account and would otherwise own
+    // something they could no longer administer, invite into, or read the roster of. The way out
+    // is a transfer, not a removal.
     if (m.owner) return false;
     return this.members().filter((other) => other.roleId === role.id).length > 1;
   }
@@ -629,7 +629,7 @@ export class RolesComponent implements OnInit {
       return {
         label: 'account owner',
         why:
-          'This account is billed to them, so they always administer it. ' +
+          'They own this account, so they always administer it. ' +
           'Transfer the account to somebody else first.',
       };
     }

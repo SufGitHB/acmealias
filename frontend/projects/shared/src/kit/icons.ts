@@ -2,7 +2,7 @@ import {
   ArrowLeft, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleCheck, CircleHelp, CircleX, Clock, Copy,
   Download, Ellipsis, ExternalLink, Eye, EyeOff, FolderKanban, Globe, History, Info, KeyRound, LayoutDashboard,
   ListFilter, Lock, LogIn, LogOut, Mail, Menu, Moon, Network, Pencil, Plus, RefreshCw, RotateCw, Search, Server,
-  Settings, ShieldCheck, ShoppingCart, Sun, Trash2, TriangleAlert, User, Users, Wallet, X,
+  Settings, ShieldCheck, Sun, Trash2, TriangleAlert, User, Users, X,
   type IconNode,
 } from 'lucide';
 import { Building2, Link, RotateCcwKey, Shield, ShieldUser } from 'lucide';
@@ -56,12 +56,10 @@ export const ICONS = {
   search: Search,
   server: Server,
   settings: Settings,
-  'shopping-cart': ShoppingCart,
   sun: Sun,
   sync: RotateCw,
   team: Users,
   user: User,
-  wallet: Wallet,
   warning: TriangleAlert,
   x: X,
   // Appended (review round 2): rotate a key (not a refresh), a role, an alias.

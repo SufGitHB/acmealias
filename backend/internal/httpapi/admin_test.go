@@ -127,18 +127,6 @@ func newAdminEnvWithMail(t *testing.T) *adminEnv {
 	return v
 }
 
-// newMonetizedAdminEnv is newAdminEnv with charging on (limits.monetized). The
-// default is off, and with it off a balance gates nothing, so every test of
-// what a balance does (suspension at zero, checkout, the owner-only door) has
-// to switch it on, or it tests the free service and fails.
-func newMonetizedAdminEnv(t *testing.T) *adminEnv {
-	t.Helper()
-	v := newAdminEnv(t)
-	v.opts.Config.Monetized = true
-	v.reregister(t)
-	return v
-}
-
 func newAdminEnv(t *testing.T) *adminEnv {
 	t.Helper()
 	db := migratedDB(t)
@@ -151,7 +139,7 @@ func newAdminEnv(t *testing.T) *adminEnv {
 	if err != nil {
 		t.Fatalf("create owner: %v", err)
 	}
-	acc, err := store.CreateAccountWithOwner(ctx, db, "acme-fixture", "Acme Fixture", owner.ID, 25, true)
+	acc, err := store.CreateAccountWithOwner(ctx, db, "acme-fixture", "Acme Fixture", owner.ID)
 	if err != nil {
 		t.Fatalf("create account: %v", err)
 	}
@@ -163,7 +151,7 @@ func newAdminEnv(t *testing.T) *adminEnv {
 		t.Fatal("fixture scope is the zero Scope; every read below would silently match nothing")
 	}
 
-	p, err := inventory.CreateProject(ctx, db, sc, authz.CLISubject(sc.AccountID()), inventory.Limits{}, "acme", "Acme")
+	p, err := inventory.CreateProject(ctx, db, sc, authz.CLISubject(sc.AccountID()), "acme", "Acme")
 	if err != nil {
 		t.Fatalf("create project: %v", err)
 	}
@@ -219,7 +207,7 @@ func newAdminEnv(t *testing.T) *adminEnv {
 
 func seedProject(t *testing.T, v *adminEnv, suffix string) string {
 	t.Helper()
-	p, err := inventory.CreateProject(t.Context(), v.db, v.sc, authz.CLISubject(v.sc.AccountID()), inventory.Limits{},
+	p, err := inventory.CreateProject(t.Context(), v.db, v.sc, authz.CLISubject(v.sc.AccountID()),
 		fmt.Sprintf("seed-p%d", seedCounter.Add(1)), "Seed "+suffix)
 	if err != nil {
 		t.Fatalf("seed project: %v", err)
@@ -585,19 +573,6 @@ func TestEveryRouteEnforcesItsRole(t *testing.T) {
 	// objects, and the whole of this change is that they no longer do.
 	proj := acct + "/projects/" + itoa(v.projID)
 
-	// A refusal is 403 everywhere except here, and the asymmetry with transfer
-	// is the decision rather than an inconsistency. Transfer is inside the
-	// account-scoped group, so the caller has already been established as acting
-	// in this account and "you are not its owner" tells them nothing they could
-	// not work out. Checkout is deliberately OUTSIDE that group — it is the one
-	// route the owner of a suspended account has to be able to reach — so its
-	// account comes from a path parameter with no selection to check it against,
-	// and a 403 would confirm that a guessed identifier names a real account. It
-	// answers the same not-found whether the account exists or not.
-	refusedWithNotFound := map[string]bool{
-		"POST /api/v1/accounts/" + v.sc.AccountID().String() + "/checkout": true,
-	}
-
 	cases := []struct {
 		method, path, body string
 		allowed            []string
@@ -645,10 +620,7 @@ func TestEveryRouteEnforcesItsRole(t *testing.T) {
 		// like the domain listing itself. It is what colours a dot, and a dot
 		// nobody but an administrator can see is a dot nobody looks at.
 		{"GET", "", "", []string{"ADMIN", "CONFIG_ADMIN", "KEY_ROTATION", "READ_ONLY"}, seedDomainPath("/certificate")},
-		// The history is the same read gated the same way. What keeps it off a
-		// personal account is the account's KIND and not a role, so it is not a
-		// distinction this table can express — 418 is asserted where the account
-		// kind is (personal_account_test.go).
+		// The history is the same read gated the same way.
 		{"GET", "", "", []string{"ADMIN", "CONFIG_ADMIN", "KEY_ROTATION", "READ_ONLY"}, seedDomainPath("/certificate/history")},
 		// The acme-dns credentials file. It MINTS A KEY, so it is governed like
 		// key creation and not like a domain read: KEY_ROTATION reaches it and
@@ -692,33 +664,19 @@ func TestEveryRouteEnforcesItsRole(t *testing.T) {
 		// Nobody: account creation is closed unless a deployment opens it, and
 		// the refusal is the same for every role because it is not about what
 		// they may do — it is about what this deployment does at all.
-		{"POST", "/api/v1/accounts", `{"slug":"fresh","name":"Fresh","amount":25}`, nil, nil},
+		{"POST", "/api/v1/accounts", `{"slug":"fresh","name":"Fresh"}`, nil, nil},
 		{"POST", "/api/v1/accounts/" + v.sc.AccountID().String() + "/select", "", []string{"ADMIN", "CONFIG_ADMIN", "KEY_ROTATION", "READ_ONLY"}, nil},
 
-		// The price list is not a secret: it is what the buy screen renders,
-		// and it is readable with no account selected because that screen is
-		// reachable before there is an account to select.
-		{"GET", "/api/v1/checkout/amounts", "", []string{"ADMIN", "CONFIG_ADMIN", "KEY_ROTATION", "READ_ONLY"}, nil},
-
-		// Nobody, and the reason is the interesting one: these two are gated on
+		// Nobody, and the reason is the interesting one: this is gated on
 		// OWNERSHIP rather than on a role, and the fixture's owner is
 		// "fixture-owner" — none of the four sessions below. An unrestricted
 		// member can administer everything inside the account and is still not
-		// the person whose account it is, which is exactly what these rows pin.
+		// the person whose account it is, which is exactly what this row pins.
 		//
 		// A row that listed ADMIN here would be asserting the opposite: that
-		// holding the unrestricted role is enough to spend the owner's money and
-		// to give their account away.
-		//
-		// Checkout answers 404 rather than 403, and that asymmetry with transfer
-		// is deliberate. Transfer is inside the account-scoped group, so the
-		// caller has already been established as acting in this account and
-		// "you are not its owner" tells them nothing they could not work out.
-		// Checkout is outside it and takes its account from a path parameter, so
-		// a 403 there would confirm that the guessed identifier names a real
-		// account — an existence oracle for anybody with a session. It answers
-		// the same not-found whether the account exists or not.
-		{"POST", "/api/v1/accounts/" + v.sc.AccountID().String() + "/checkout", `{"amount":25}`, nil, nil},
+		// holding the unrestricted role is enough to give the owner's account
+		// away.
+
 		{"POST", "/api/v1/accounts/" + v.sc.AccountID().String() + "/transfer", `{"subject":"someone-else"}`, nil, nil},
 
 		// Roles and membership change what people can do, so they are governed
@@ -819,12 +777,8 @@ func TestEveryRouteEnforcesItsRole(t *testing.T) {
 					}
 					return
 				}
-				want := http.StatusForbidden
-				if refusedWithNotFound[tc.method+" "+tc.path] {
-					want = http.StatusNotFound
-				}
-				if rec.Code != want {
-					t.Fatalf("%s %s as %s: %d %s, want %d", tc.method, path, role, rec.Code, rec.Body.String(), want)
+				if rec.Code != http.StatusForbidden {
+					t.Fatalf("%s %s as %s: %d %s, want 403", tc.method, path, role, rec.Code, rec.Body.String())
 				}
 			})
 		}
@@ -1509,7 +1463,7 @@ func TestRolledBackChangeLeavesNoAuditEntry(t *testing.T) {
 
 	boom := errors.New("the change failed after its audit entry was written")
 	err := v.sc.Run(ctx, v.db, func(tx *gorm.DB) error {
-		p, err := inventory.CreateProject(ctx, tx, v.sc, authz.CLISubject(v.sc.AccountID()), inventory.Limits{}, "doomed", "Doomed")
+		p, err := inventory.CreateProject(ctx, tx, v.sc, authz.CLISubject(v.sc.AccountID()), "doomed", "Doomed")
 		if err != nil {
 			return err
 		}

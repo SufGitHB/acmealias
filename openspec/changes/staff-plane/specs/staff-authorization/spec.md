@@ -59,7 +59,7 @@ in their group claim. A permission whose setting is unset SHALL be held by nobod
 
 The service SHALL express as staff permissions those operations that have no owning account or that
 act upon an account rather than within it, including at least: opening access into an account,
-suspending and restoring an account, adjusting an account's credit balance, account lifecycle,
+suspending and restoring an account, account lifecycle,
 reassigning account ownership, administering platform objects, and reading the staff activity trail.
 
 Each SHALL be separately grantable.

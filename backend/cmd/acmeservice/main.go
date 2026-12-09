@@ -161,7 +161,6 @@ func runService(cfg config.Config, log *slog.Logger) error {
 			LastUsed:          apikey.NewLastUsed(db, log),
 			TrustedProxyCIDRs: cfg.TrustedProxyCIDRs,
 			Lifetime:          cfg.ChallengeLifetime,
-			Monetized:         cfg.Monetized,
 			Metrics:           metrics,
 			Log:               log,
 		},
@@ -405,8 +404,8 @@ func (f *upFlag) get() bool  { f.mu.Lock(); defer f.mu.Unlock(); return f.v }
 // later.
 //
 // Nothing sends a message yet. The sender is constructed here so that the
-// changes that do send — `account-invitations`, `metering-and-credits` — find
-// one already wired and configured rather than each building its own from cfg,
+// changes that do send — `account-invitations` first — find one already
+// wired and configured rather than each building its own from cfg,
 // which is how two spellings of the sender identity get into one deployment
 // (T1).
 func mailSender(cfg config.Config, log *slog.Logger) mail.Sender {

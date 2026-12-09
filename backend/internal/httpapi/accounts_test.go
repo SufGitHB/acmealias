@@ -20,7 +20,7 @@ func TestIntegrationAccountCreationIsClosedByDefault(t *testing.T) {
 	v := newAdminEnv(t)
 	cl := v.session("admin", roleAdmin)
 
-	rec := cl.do(http.MethodPost, "/api/v1/accounts", `{"slug":"sneaky","name":"Sneaky","amount":25}`)
+	rec := cl.do(http.MethodPost, "/api/v1/accounts", `{"slug":"sneaky","name":"Sneaky"}`)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("POST /api/v1/accounts: %d %s, want 403 — account creation is closed unless a deployment opens it",
 			rec.Code, rec.Body.String())
@@ -42,11 +42,11 @@ func TestIntegrationAccountCreationIsClosedByDefault(t *testing.T) {
 // configuration, so opening it needs no code change and no redeploy of anything
 // but the setting.
 func TestIntegrationAccountCreationWorksWhenOpened(t *testing.T) {
-	v := newMonetizedAdminEnv(t)
+	v := newAdminEnv(t)
 	v.openAccountCreation(t)
 	cl := v.session("admin", roleAdmin)
 
-	rec := cl.do(http.MethodPost, "/api/v1/accounts", `{"slug":"opened","name":"Opened","amount":50}`)
+	rec := cl.do(http.MethodPost, "/api/v1/accounts", `{"slug":"opened","name":"Opened"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("POST /api/v1/accounts with creation enabled: %d %s, want 201", rec.Code, rec.Body.String())
 	}
@@ -56,47 +56,11 @@ func TestIntegrationAccountCreationWorksWhenOpened(t *testing.T) {
 	if !created.Selected {
 		t.Fatal("a newly created account was not selected — someone who just made one meant to act in it")
 	}
-	// Created AND funded, in one act (design C8, task 5.4). An account that
-	// exists but was never funded is a state with no purpose, so the creation
-	// carrying the balance is the assertion rather than a detail of it.
-	if created.Credits != 50 {
-		t.Fatalf("a newly bought account holds %d credits, want 50 — creating and buying are one act", created.Credits)
-	}
 	if created.Suspended {
-		t.Fatal("a newly bought account is suspended; it was funded in the same transaction that made it")
+		t.Fatal("a newly created account is suspended")
 	}
 	if created.Kind != model.AccountKindTeam {
-		t.Fatalf("a bought account is %q, want team — a personal account is materialized, never requested", created.Kind)
-	}
-}
-
-// TestIntegrationCheckoutRefusesAnAmountNobodyOffered is design C8: the amount
-// is a fixed choice, not a number the caller supplies.
-//
-// There is no payment processor in the way to notice a body saying 1000000
-// instead of 100, so the only thing between the balance and an arbitrary number
-// is that no arbitrary number is accepted. The test calls the endpoint directly
-// with a number no screen offers, which is what somebody who read the bundle
-// would do.
-func TestIntegrationCheckoutRefusesAnAmountNobodyOffered(t *testing.T) {
-	v := newMonetizedAdminEnv(t)
-	v.openAccountCreation(t)
-	cl := v.session("admin", roleAdmin)
-
-	for _, amount := range []string{"1000000", "0", "-25", "26"} {
-		rec := cl.do(http.MethodPost, "/api/v1/accounts", `{"slug":"greedy","name":"Greedy","amount":`+amount+`}`)
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("POST /api/v1/accounts with amount %s: %d %s, want 400", amount, rec.Code, rec.Body.String())
-		}
-	}
-	accounts, err := listAccountsFor(t, v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, a := range accounts {
-		if a.Slug == "greedy" {
-			t.Fatal("a refused amount created an account anyway")
-		}
+		t.Fatalf("a created account is %q, want team — a personal account is materialized, never requested", created.Kind)
 	}
 }
 

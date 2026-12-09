@@ -1,8 +1,6 @@
 package httpapi
 
 import (
-	"errors"
-	"fmt"
 	"net/http"
 	"time"
 
@@ -65,9 +63,7 @@ type observationView struct {
 // getDomainCertificate answers the dot: the latest observation per address, and
 // the worst of them folded into one band.
 //
-// Available on every account, personal included, because this is what colours
-// the dot and a feature whose indicator is missing is a feature nobody knows
-// they have (G15). Authorized with inventory.view, which is what already gates
+// Available on every account, personal included, like the history under it. Authorized with inventory.view, which is what already gates
 // seeing the domain at all — observing is configured through inventory.write,
 // but reading back what was observed is reading the inventory.
 func (a *admin) getDomainCertificate(c echo.Context) error {
@@ -98,18 +94,11 @@ func (a *admin) getDomainCertificate(c echo.Context) error {
 }
 
 // getDomainCertificateHistory answers the list under the dot: every observation
-// this domain has, newest first, capped by the store.
-//
-// REFUSED ON A PERSONAL ACCOUNT, and refused here rather than by a console
-// hiding a section it was sent (G15). History is recorded for everybody — a
-// feature that arrives empty for weeks after an upgrade is not a feature — and
-// shown to team accounts.
+// this domain has, newest first, capped by the store. Readable on every
+// account, personal or team.
 func (a *admin) getDomainCertificateHistory(c echo.Context) error {
 	sc, err := a.scope(c)
 	if err != nil {
-		return err
-	}
-	if err := a.requireTeamAccountFeature(c, sc, "the certificate observation history"); err != nil {
 		return err
 	}
 	d, err := a.observedDomain(c)
@@ -215,38 +204,4 @@ func observationViews(obs []model.CertificateObservation, bands []certobserve.Ba
 		})
 	}
 	return out
-}
-
-// errTeamAccountFeature is the refusal to serve something a personal account is
-// not sold, as opposed to something it cannot structurally have.
-//
-// It is deliberately NOT store.ErrPersonalAccountHasNoRoster. That one means "an
-// account of one cannot have members", which is a statement about shape, and its
-// message says so; borrowing it here would tell a customer asking about a
-// certificate that their account has no roles. Nothing is meaningless about
-// history on a personal account — it is withheld, for a commercial reason, and
-// the refusal has to say that rather than dress it up as a structural limit
-// (G15).
-//
-// The message is the load-bearing part, not the status: see handleError's arm
-// for 418. So it states the reason and the remedy in one sentence a console can
-// render unedited.
-var errTeamAccountFeature = errors.New(
-	"this is part of a team account; a personal account keeps the current state and not the history")
-
-// requireTeamAccountFeature refuses a COMMERCIALLY gated read in a personal
-// account.
-//
-// Sibling of requireTeamAccount, and separate from it on purpose. That one is
-// about people and credentials — a roster that cannot exist — and answers 409;
-// this one is about what a plan includes, and answers 418. See errTeamAccountFeature.
-func (a *admin) requireTeamAccountFeature(c echo.Context, sc store.Scope, what string) error {
-	acc, err := store.GetAccount(c.Request().Context(), a.opts.DB, sc)
-	if err != nil {
-		return err
-	}
-	if acc.Kind == model.AccountKindTeam {
-		return nil
-	}
-	return fmt.Errorf("%w: %s", errTeamAccountFeature, what)
 }

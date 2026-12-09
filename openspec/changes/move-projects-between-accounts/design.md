@@ -23,9 +23,9 @@ right to create it in B.
 
 Neither alone is enough, and the failure modes are not symmetric:
 
-- With only A's authority, somebody could push a project — and its billable domains — into an account
-  they do not belong to. That is not a gift; it is an unsolicited liability, since a team account pays
-  per challenge.
+- With only A's authority, somebody could push a project — and its domains — into an account they do
+  not belong to. That is not a gift; it is configuration nobody there asked for, answered for under
+  their name.
 - With only B's authority, somebody could pull a project out of an account they have no standing in,
   which is theft of configuration.
 
@@ -64,15 +64,11 @@ normal update is not:
   invariant is asserted at the end rather than assumed: **no row beneath the project may name the old
   account.**
 
-## M5. The quota is checked at the destination, and the source does not gain a free slot
+## M5. The source gains no special state
 
-A personal account holds five projects. Moving one INTO a personal account is subject to that quota
-like any other creation — otherwise the move is a way around it.
-
-Moving one OUT is where the interesting question is, and the answer is that nothing special happens:
-the source simply has one fewer project. It is worth stating only because the opposite is tempting to
-implement — some notion of the slot being reserved — and it would be a second quota concept for no
-reason.
+This decision used to also apply the destination's project quota; that quota is gone
+(`remove-payment-self-host` D9). What remains: moving a project OUT leaves the source with one fewer
+project and nothing else — no reserved slot, no "moved away" marker.
 
 ## M6. The audit entry belongs to both accounts
 
@@ -88,9 +84,6 @@ somebody reading either side.
   the assertion in M4 — not by trusting the call site.
 - **A move is not reversible by symmetry.** Moving back requires authority in both accounts again,
   which the person who moved it may no longer have. This is correct and it will surprise somebody.
-- **Billing crosses a boundary.** A domain that was free in a personal account starts costing in a
-  team one, from the moment it moves. `metering-and-credits` will need to say what happens to a move
-  into an account that cannot pay for it.
 
 ## Migration Plan
 
@@ -100,13 +93,13 @@ No schema change. The columns exist; this rewrites them.
 2. The two-sided authority check.
 3. The audit pair.
 4. The console control and destination picker.
-5. Delete the sentence's future tense from `upgrade.component.ts`.
+5. Say on `new-team-account.component.ts` that projects can be moved in.
 
 Rollback is removing the operation; nothing about the schema changes.
 
 ## Open Questions
 
-- **Whether a project can move into a suspended or unfunded account.** It would arrive somewhere that
+- **Whether a project can move into a suspended account.** It would arrive somewhere that
   cannot answer challenges for it, which reads as the move having broken it.
 - **What happens to API keys bound to the project.** `api-key-kinds` gives project keys a real foreign
   key to the project, so they follow it — but their `account_id` moves with them, and whether a key

@@ -31,7 +31,7 @@ import (
 // a.mutateForPerson rather than a.mutate. A session is not tenant data, and
 // "sign me out everywhere" has to work from the picker — the state every sign-in
 // now begins in (task 2.2) — and from inside a suspended account, which are the
-// two states a.mutate refuses with 409 and 402. A stolen laptop is exactly the
+// two states a.mutate refuses with 409 and 403. A stolen laptop is exactly the
 // moment somebody is sitting at the picker.
 //
 // So the routes answer for the caller and nobody else. What is genuinely lost is

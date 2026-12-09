@@ -1,8 +1,8 @@
 # Tasks
 
-> **The console already promises this**, in the future tense, on the screen somebody reads
-> immediately before paying (`upgrade.component.ts`). Task 5.1 is what lets that sentence become
-> present tense; until then it is a promise with a date attached to nothing.
+> **The screen where somebody adds a team account** (`new-team-account.component.ts`, at
+> `/accounts/new`) is where the question "is my personal work stranded?" comes up. Task 5.1 is what
+> lets that screen answer "no".
 
 ## 1. The move itself
 
@@ -16,9 +16,8 @@
 
 - [ ] 2.1 Require the right to remove the project from the source AND to create it in the destination (design M2)
 - [ ] 2.2 Make the refusal NAME which side was lacking. There are two administrators here, and "you may not do that" sends somebody to argue with the wrong one
-- [ ] 2.3 Test both asymmetric failures: source-only authority pushes an unsolicited liability into a stranger's account, since a team account pays per challenge; destination-only authority takes configuration out of an account the caller has no standing in
-- [ ] 2.4 Apply the destination's project quota to what arrives, or the move is a way around it (design M5)
-- [ ] 2.5 Do NOT give the source a reserved slot or any other special state. It simply has one fewer project
+- [ ] 2.3 Test both asymmetric failures: source-only authority pushes configuration nobody asked for into a stranger's account, where its domains start being answered for; destination-only authority takes configuration out of an account the caller has no standing in
+- [ ] 2.5 Do NOT give the source any special state. It simply has one fewer project (design M5)
 
 ## 3. Audit
 
@@ -29,9 +28,9 @@
 
 - [ ] 4.1 Add the control on the project, with a destination picker listing only accounts the person may act in
 - [ ] 4.2 Say what will NOT happen — no DNS change, no interruption — because that is the fear the control provokes
-- [ ] 4.3 Say what WILL: a domain that was free in a personal account starts costing in a team one, from the moment it moves
+- [ ] 4.3 Say what WILL: from the moment it moves, the project and its domains are visible to, and managed by, the destination's members
 
 ## 5. Closing the promise
 
-- [ ] 5.1 Rewrite the note on `upgrade.component.ts` into the present tense. It currently says moving "is not built yet", deliberately, because that screen is where somebody spends money on the strength of what it says
+- [ ] 5.1 Say on `new-team-account.component.ts` that projects from a personal account can be moved into the new team account, since that screen is where somebody decides on the strength of what it says
 - [ ] 5.2 Check the same sentence has not been copied to the marketing site while this was queued

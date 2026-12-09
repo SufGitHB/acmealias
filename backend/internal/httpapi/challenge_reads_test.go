@@ -62,7 +62,7 @@ func TestIntegrationPresentIssuesNoExtraDatastoreReads(t *testing.T) {
 	//   3. upsert the challenge value
 	//   4. read the alias's domain names for the interaction history
 	//   5. open the interaction row
-	//   6. read the account, to decide whether it is funded
+	//   6. read the account, to decide whether it is suspended
 	//   7. read whether this alias's delegation has ever been seen
 	//   8-13. the transaction wrapper's set_config for each scoped statement
 	//
@@ -77,13 +77,13 @@ func TestIntegrationPresentIssuesNoExtraDatastoreReads(t *testing.T) {
 	// the key's grants are preloaded with the key, and the alias carries its own
 	// ancestors. A lazily loaded grant set would show up here immediately.
 	//
-	// The FUNDING check added two — the account read and its cross-account
+	// The SUSPENSION check added two — the account read and its cross-account
 	// set_config — and they are named here rather than absorbed, because this
 	// test's job is to make a number somebody has to justify. The justification:
 	// the check cannot be answered from anything already in memory. It is a
 	// property of the ACCOUNT, the request arrives holding only a key, and the
-	// answer has to be current — an account that ran out mid-renewal must stop,
-	// and one that was just paid for must resume, neither waiting for a cache to
+	// answer has to be current — an account suspended mid-renewal must stop,
+	// and one whose suspension was just lifted must resume, neither waiting for a cache to
 	// expire or a process to restart (task 4.6). Caching it was the alternative
 	// and is what that requirement rules out. One indexed primary-key lookup on
 	// a row PostgreSQL has in shared buffers is the price of the whole of C3.
@@ -97,7 +97,7 @@ func TestIntegrationPresentIssuesNoExtraDatastoreReads(t *testing.T) {
 	// foreign key against rows PostgreSQL already has in shared buffers.
 	//
 	// Caching it was considered and is ruled out by the same requirement that
-	// rules out caching the funding answer: a customer who has just published
+	// rules out caching the suspension answer: a customer who has just published
 	// their CNAME and pressed "check now" must be able to renew immediately,
 	// not after a cache expires.
 	const ceiling = 17

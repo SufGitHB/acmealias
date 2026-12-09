@@ -6,9 +6,8 @@ credentials.
 
 ## The goal
 
-**To be a piece of software that is ready to deploy as a commercial offering** — sold to and run for
-paying customers who are not us — rather than an internal tool that could in principle be opened up
-later.
+**To be software an organisation can run on its own infrastructure** — for its own teams and the
+domains they look after — with the separation between those teams built in rather than bolted on.
 
 That goal is why several things in this repository look heavier than the feature set appears to
 justify, and it is worth naming them, because each one is far cheaper to build now than to retrofit:
@@ -16,25 +15,14 @@ justify, and it is worth naming them, because each one is far cheaper to build n
 - **Every row belongs to an account**, and reads are confined to it in the query itself rather than
   filtered afterwards. Multi-tenancy is not a mode that gets switched on; it is the shape of the
   schema.
-- **Permissions are data, not four hard-coded roles.** A customer administers their own roles and
+- **Permissions are data, not four hard-coded roles.** Each team administers its own roles and
   grants, and nobody can grant more than they hold themselves.
 - **Account membership is written by us, never inferred from the identity provider.** A compromised
   directory can create a user; it cannot place that user inside somebody's account.
 - **Everything privileged is recorded** in an audit trail that names the acting account.
 
-The service currently runs in a **single-account "internal" edition**, which is the same code with one
-account in it. The path from here to strangers signing up — invitations, metering and credits, self
-registration, payment, abuse limits — is planned, sequenced and mostly unbuilt. What that path is,
-what order it goes in, and what triggers each step, is
-[`openspec/changes/SEQUENCE.md`](openspec/changes/SEQUENCE.md); read it before starting work on
-anything in it.
-
-Two consequences worth stating plainly, since a reader will otherwise infer the wrong thing from the
-paragraph above. The product is deliberately **narrower** than this repository once planned for: it
-answers ACME DNS-01 challenges and observes the certificates that result, and it does *not* host
-customers' DNS. And "ready to deploy commercially" is a description of the **architecture**, not a
-claim about today's state — there is no payment integration, no self-registration and no customer
-using it yet.
+The product is deliberately **narrow**: it answers ACME DNS-01 challenges and observes the
+certificates that result, and it does *not* host anybody's DNS.
 
 ## The CNAME aliasing model, in five lines
 
@@ -225,10 +213,9 @@ record for record, on the challenge aliases; that a signed-in user holds a role 
 membership in one account and not because of a group claim, with the `CONFIG_ADMIN`/`KEY_ROTATION`
 boundary pinned in both directions; that a new session has selected nothing and is still offered
 somewhere to work; that the personal account arc works end to end — sign in, pick it, build a
-project, publish a challenge — while its roster is refused and its project quota is a 409 rather
-than a 403; that a team account is bought, invites a member, stops with 402 in both the console and
-the challenge API when its balance reaches zero, and works again once its owner pays without a new
-session or a new key; and that the one TXT query answering two authorizations is credited to both
+project, publish a challenge, read the certificate history — while its roster is refused; that a
+team account is created by naming it, invites a member, and serves challenges for that member's
+own key, with its creation recorded once in the audit trail; and that the one TXT query answering two authorizations is credited to both
 of them.
 
 **It costs minutes, not seconds.** The suite owns the stack: it runs `./scripts/dev.sh reset
@@ -304,7 +291,7 @@ until the previous one verifies green.
    in [`docs/dns-zone-setup.md`](docs/dns-zone-setup.md) step 4.
 4. **Register the OIDC client at the identity provider** and create the first account. Groups grant nothing: a person's
    permissions come from their membership of an account, so after the client is registered run
-   `acmeservice adminctl account create --slug … --name … --owner <idp-subject> --credits 25` once,
+   `acmeservice adminctl account create --slug … --name … --owner <idp-subject>` once,
    then sign in. (Only for a shared account: signing in gives every user their own personal one.)
    and select it. See [`docs/installation.md`](docs/installation.md) step 2 and step 6.
 5. **Enter the existing fleet into the inventory** — projects with their node addresses, and the

@@ -30,9 +30,8 @@ export const appConfig: ApplicationConfig = {
     //
     // `/api/v1/me` says who is signed in and which account is selected, and the guards would
     // otherwise have to reason about "not known yet". `/api/v1/accounts` says what that account
-    // IS — its kind, its balance, whether it is suspended — and the navigation is computed from
-    // exactly that (design C11): a personal account gets Projects and Upgrade, a team account
-    // gets Projects, Audit and Settings. Loading the list from a screen's ngOnInit, as the
+    // IS — its kind, whether it is suspended — and the navigation is computed from exactly that
+    // (design C11). Loading the list from a screen's ngOnInit, as the
     // switcher used to, would render the bar in one shape and then change it under the pointer.
     //
     // Neither is allowed to stop the application from starting. A signed-out caller gets a 401

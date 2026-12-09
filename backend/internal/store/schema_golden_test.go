@@ -96,7 +96,7 @@ func dumpSchema(t *testing.T, db *gorm.DB) string {
 
 	// CHECK EXPRESSIONS, not just the constraint's name. information_schema's
 	// table_constraints says a check exists; it does not say what it checks, so
-	// `check (kind = 'team' or credits = 0)` and `check (true)` are the same row
+	// `check (kind in ('personal', 'team'))` and `check (true)` are the same row
 	// there. An invariant expressed as a constraint is an invariant this file
 	// must be able to see change.
 	type checkExpr struct{ TableName, ConstraintName, Expr string }

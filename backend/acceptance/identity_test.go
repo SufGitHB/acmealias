@@ -17,11 +17,6 @@ type meView struct {
 	Groups            []string `json:"groups"`
 	Roles             []string `json:"roles"`
 	Permissions       []string `json:"permissions"`
-	// Monetized is the deployment's answer to "does a balance decide anything".
-	// The funding assertions read it rather than assuming, so this suite says
-	// something true against a deployment configured either way instead of
-	// failing on the one it was not written for.
-	Monetized bool `json:"monetized"`
 }
 
 func (s *session) me(t *testing.T) meView {
@@ -95,10 +90,9 @@ func TestANewSessionHasChosenNothingAndIsOfferedSomewhere(t *testing.T) {
 			if !personal.Owner {
 				t.Errorf("%s does not own their own personal account", user)
 			}
-			if personal.Credits != 0 || personal.Suspended {
-				t.Errorf("personal account %s: credits %d, suspended %v — a personal account "+
-					"is free and always usable, and is outside the funded/suspended machine entirely (design C3)",
-					personal.Slug, personal.Credits, personal.Suspended)
+			if personal.Suspended {
+				t.Errorf("personal account %s is suspended; a personal account is always usable",
+					personal.Slug)
 			}
 		})
 	}

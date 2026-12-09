@@ -167,7 +167,7 @@ type FilterKey = keyof typeof QUERY;
                   <div class="event">
                     <span class="what" [appTooltip]="e.action">
                       <app-icon [name]="icon(e.objectType)" [label]="typeLabel(e.objectType)" />
-                      {{ eventLabel(e.action, e.before) }}
+                      {{ eventLabel(e.action) }}
                     </span>
                     <span class="object">
                       @if (subject(e); as s) {
@@ -196,7 +196,7 @@ type FilterKey = keyof typeof QUERY;
                 </td>
                 <td class="detail">
                   <button type="button" class="icon-btn" [attr.aria-expanded]="opened() === e.id"
-                    [attr.aria-label]="'Details of ' + eventLabel(e.action, e.before)" appTooltip="Details"
+                    [attr.aria-label]="'Details of ' + eventLabel(e.action)" appTooltip="Details"
                     (click)="toggle(e.id)">
                     <app-icon [name]="opened() === e.id ? 'chevron-up' : 'chevron-down'" />
                   </button>

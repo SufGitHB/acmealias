@@ -158,13 +158,9 @@ fi
 #
 #   acmectl adminctl account member-add --subject "<subject>" --role ADMIN
 say "creating the account"
-# --credits is the opening balance: a team account works only while it is above
-# zero, so there is no zero-credit form of this verb. 100 rather than the default
-# 25 so that a developer running the stack for a week does not have to think
-# about it.
 acmectl adminctl account create \
   --slug "$ACME_ADMINCTL_ACCOUNT" --name "Internal" \
-  --owner "system:dev-seed-owner" --credits 100
+  --owner "system:dev-seed-owner"
 
 # --- inventory ---------------------------------------------------------------
 say "seeding inventory"

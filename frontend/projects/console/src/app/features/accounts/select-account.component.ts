@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
-import { Account, accountLabel, apiErrorMessage, Icon, PageHeaderComponent, SessionService } from '@acme/shared';
+import { Account, accountLabel, apiErrorMessage, Icon, PageHeaderComponent } from '@acme/shared';
 import { AccountsService } from './accounts.service';
 import { accountIconName, filterAccounts } from './account-view';
 import { InvitationsService } from '../invitations/invitations.service';
@@ -23,10 +23,8 @@ import { InvitationOffer } from '../invitations/invitations.models';
  * only would be inconsistent; a pill appears only for a state that needs saying (Suspended). The
  * personal account comes first (C1): it is the one everybody has.
  *
- * A suspended account is listed and marked rather than omitted (task 6.1b). Its owner is the
- * only person who can restore it and this is how they reach it; a member who picks one is
- * refused by the service, with a sentence about the account rather than about their permissions
- * (task 6.7).
+ * A suspended account is listed and marked rather than omitted (task 6.1b), so it does not seem to
+ * have vanished, and its card is disabled: the service refuses to select it for anybody.
  */
 @Component({
   selector: 'app-select-account',
@@ -85,7 +83,7 @@ import { InvitationOffer } from '../invitations/invitations.models';
               The icon and the word come from accountLabel/accountIcon in shared, the same pair the
               switcher renders.
             -->
-            <button type="button" class="kit-card acct" [attr.title]="a.kind === 'team' ? a.slug : null" (click)="choose(a)">
+            <button type="button" class="kit-card acct" [attr.title]="a.kind === 'team' ? a.slug : null" [disabled]="a.suspended" (click)="choose(a)">
               <span class="acct-icon"><app-icon [name]="icon(a)" /></span>
               <span class="acct-body">
                 <span class="acct-name">
@@ -103,13 +101,7 @@ import { InvitationOffer } from '../invitations/invitations.models';
                   @if (summary(a); as s) {
                     <span class="kit-hint">{{ s }}</span>
                   }
-                  @if (a.kind === 'team' && monetized() && !a.suspended) {
-                    <span class="kit-hint">{{ a.credits }} EUR</span>
-                  }
                 </span>
-                @if (a.suspended) {
-                  <span class="kit-hint">{{ a.owner ? 'Add credit to restart it.' : 'Its owner can restore it.' }}</span>
-                }
               </span>
               <app-icon name="chevron-right" class="acct-go" />
             </button>
@@ -236,10 +228,6 @@ export class SelectAccountComponent implements OnInit {
   protected readonly accounts = inject(AccountsService);
   protected readonly invitations = inject(InvitationsService);
   private readonly router = inject(Router);
-  private readonly session = inject(SessionService);
-
-  /** A balance is only worth a line where it decides something. */
-  protected readonly monetized = computed(() => this.session.me()?.monetized ?? false);
 
   protected readonly query = signal('');
   protected readonly error = signal<string | null>(null);
@@ -330,9 +318,7 @@ export class SelectAccountComponent implements OnInit {
     this.error.set(null);
     try {
       await this.accounts.select(account.id);
-      // A suspended account has exactly one screen (C5), and its owner is the only person the
-      // service let through to it.
-      await this.router.navigateByUrl(account.suspended ? '/suspended' : '/projects');
+      await this.router.navigateByUrl('/projects');
     } catch (err) {
       this.error.set(apiErrorMessage(err));
     }

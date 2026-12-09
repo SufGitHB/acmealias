@@ -258,27 +258,6 @@ observation:
   retention: '${ACME_OBSERVATION_RETENTION:4320h}'
 
 limits:
-  # A personal account may hold this many projects — and a project is now the
-  # whole of somebody's setup: its nodes, its domains, its keys. It used to be a
-  # FOLDER holding as many load balancers as you liked, so this number bounded
-  # almost nothing; it bounds the real thing now, and 5 has not been revisited
-  # against that meaning. Somebody comparing the two deployments would see the
-  # same number and conclude nothing had happened.
-  #
-  # It is configuration and not a constant because it is a pricing decision, and
-  # pricing changes on a different clock from deployments. Team accounts have no
-  # project quota at all — credit is their limit — so this does not apply to
-  # them.
-  #
-  # Enforced when a project is created, in the service layer the API and the
-  # CLI share, so neither can drift from the other. Over-quota is refused as a
-  # QUOTA and not as a permission: 409 and "there is no room, delete one or use
-  # a team account", never 403 and "you may not" — a caller holding every grant
-  # there is still cannot make room, and one message cannot be right for both.
-  #
-  # Zero or less turns it off.
-  projects_per_personal_account: '${ACME_PROJECT_QUOTA:5}'
-
   # How often an account may invite people, and how often one person may be
   # invited.
   #

@@ -185,10 +185,8 @@ services:
 
       # Open by default HERE, unlike the service's own default: with a private
       # identity provider whose sign-up page is the front door, the people
-      # signing in are prospective customers and creating an account is what
-      # they came for.
+      # signing in came to work together, and a team account is how they do.
       ACME_ALLOW_ACCOUNT_CREATION: ${ACME_ALLOW_ACCOUNT_CREATION:-true}
-      ACME_MONETIZED: ${ACME_MONETIZED:-false}
 
       # The same display name and domain authentik uses above, so both programs
       # mailing one person arrive as one correspondent. The address may differ

@@ -480,12 +480,12 @@ func TestStaffDomainsAcrossAccounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	acc2, err := store.CreateAccountWithOwner(ctx, v.db, "bobs-team", "Bobs Team", bob.ID, 25, true)
+	acc2, err := store.CreateAccountWithOwner(ctx, v.db, "bobs-team", "Bobs Team", bob.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sc2, _ := store.ScopeForSelection(ctx, v.db, acc2.ID)
-	p2, err := inventory.CreateProject(ctx, v.db, sc2, authz.CLISubject(acc2.ID), inventory.Limits{}, "shop", "Shop")
+	p2, err := inventory.CreateProject(ctx, v.db, sc2, authz.CLISubject(acc2.ID), "shop", "Shop")
 	if err != nil {
 		t.Fatal(err)
 	}

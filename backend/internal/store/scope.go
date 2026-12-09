@@ -87,8 +87,8 @@ func ScopeForSlug(ctx context.Context, db *gorm.DB, slug string) (Scope, error) 
 // It takes the ROW rather than an identifier, which is what keeps it honest: the
 // only way to hold one is to have gone through the database for it, so this
 // cannot be built from a path parameter any more than the others can. It exists
-// for checkout-that-creates (design C8), which has the account in hand from the
-// insert it just performed and cannot go back through ScopeForSelection — the
+// for creating a team account, which has the account in hand from the insert
+// it just performed and cannot go back through ScopeForSelection — the
 // selection has not happened yet, and the transaction has not committed.
 func ScopeForAccount(acc *model.Account) Scope {
 	if acc == nil {
@@ -233,10 +233,10 @@ func (s Scope) Run(ctx context.Context, db *gorm.DB, fn func(tx *gorm.DB) error)
 // and PostgreSQL does not undo a SET LOCAL at RELEASE SAVEPOINT. So without the
 // restore, every statement after a nested CrossAccount runs with the policies
 // still off for the rest of the OUTER transaction — which is what happened the
-// first time this was nested under a mutation (transferAccount, checkout).
-// Nothing leaked: both carry their own account_id predicates. But the
+// first time this was nested under a mutation (transferAccount).
+// Nothing leaked: it carries its own account_id predicates. But the
 // database-level net that four shipped bugs paid for was silently down for the
-// remainder of every transfer and every checkout, and the next statement written
+// remainder of every transfer, and the next statement written
 // inside one would have had nothing under it.
 //
 // At the TOP level the two extra statements are skipped, and skipped rather than

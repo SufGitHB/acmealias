@@ -5,8 +5,13 @@ import { Field } from "../../kit/field";
 import { ApiService, apiErrorMessage } from "../core/api.service";
 
 export interface NameSlugData {
-  /** Where to POST `{slug, name}`. */
-  path: string;
+  /** Where to POST `{slug, name}`, inside the selected account. */
+  path?: string;
+  /**
+   * Or how to create it, for the one thing that is not inside an account: a team account, which
+   * goes to the root `/accounts` and changes the session's selection on the way.
+   */
+  create?: (slug: string, name: string) => Promise<unknown>;
   slugHint?: string;
 }
 
@@ -31,9 +36,7 @@ export function slugify(name: string): string {
  * A class rather than two fields and two handlers copied into every dialog that creates something
  * named. The rule is small but it is not obvious — deriving stops on the first keystroke in the
  * slug, an emptied slug resumes deriving WITHOUT refilling on the spot — and the second copy of a
- * rule like that is where it drifts. The checkout dialog (buying a team account) needs the same
- * pair inside a form that also carries an amount, so it holds one of these rather than reaching
- * for the modal below.
+ * rule like that is where it drifts.
  *
  * Bind it one-way with an explicit change handler — `[ngModel]="pair.name"` plus
  * `(ngModelChange)="pair.setName($event)"` — not `[(ngModel)]`: the setters are the whole point,
@@ -144,15 +147,17 @@ export class NameSlugModalComponent {
     if (!this.pair.complete || this.saving()) return;
     this.saving.set(true);
     this.error.set(null);
+    const fail = (err: unknown) => {
+      this.saving.set(false);
+      this.error.set(apiErrorMessage(err));
+    };
+    if (this.data.create) {
+      this.data.create(this.pair.slug, this.pair.name).then((created) => this.ref.close(created), fail);
+      return;
+    }
     this.api
-      .post<unknown>(this.data.path, { slug: this.pair.slug, name: this.pair.name })
-      .subscribe({
-        next: (created) => this.ref.close(created),
-        error: (err) => {
-          this.saving.set(false);
-          this.error.set(apiErrorMessage(err));
-        },
-      });
+      .post<unknown>(this.data.path ?? "", { slug: this.pair.slug, name: this.pair.name })
+      .subscribe({ next: (created) => this.ref.close(created), error: fail });
   }
 }
 

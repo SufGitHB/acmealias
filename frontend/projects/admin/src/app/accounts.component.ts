@@ -12,7 +12,7 @@ import {
 /**
  * Every account (staff-activity D11): who owns it, how many people and domains it holds, how much it
  * was used and whether any of its domains needs a look. An account is described by its kind and, when
- * stopped, `suspended` — never by anything about payment (staff-console, "shows no price or plan").
+ * stopped, `suspended` — and by nothing else.
  *
  * The owner is the account cell's second line, not a column of its own: name and owner are read
  * together. A personal account is named after its owner, so its second line is only the address, and

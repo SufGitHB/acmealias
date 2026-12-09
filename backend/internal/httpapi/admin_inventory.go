@@ -271,7 +271,7 @@ func (a *admin) createProject(c echo.Context) error {
 	ctx := c.Request().Context()
 	var out projectView
 	if err := a.mutate(c, func(tx *gorm.DB) ([]authz.Event, error) {
-		p, err := inventory.CreateProject(ctx, tx, sc, subj, a.limits(), body.Slug, body.Name)
+		p, err := inventory.CreateProject(ctx, tx, sc, subj, body.Slug, body.Name)
 		if err != nil {
 			return nil, err
 		}

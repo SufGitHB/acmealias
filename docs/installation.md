@@ -338,7 +338,7 @@ membership from identity-provider groups; both are gone. Make the first one from
 ```
 docker compose run --rm acmeservice \
   acmeservice adminctl account create \
-    --slug infra --name "Infrastructure" --owner <idp-subject> --credits 25
+    --slug infra --name "Infrastructure" --owner <idp-subject>
 ```
 
 `--owner` is the **identity-provider subject** — the `sub` claim of the ID token, not an email
@@ -346,18 +346,12 @@ address unless your provider is configured to use one. If you do not know it, si
 once first: the sign-in creates the user row, and the subject is then visible in the audit trail and
 on `GET /api/v1/me`.
 
-That one command creates the account, funds it, seeds the four roles, and makes the named person its
-first unrestricted member.
-
-`--credits` is the opening balance, and there is no zero-credit form: a **team account works only
-while its balance is above zero**, so one created empty would be suspended from the moment it
-existed and its owner would sign in to the pay screen of an account they had just made. It defaults
-to 25. In the console the same act is a purchase — creating a team account and paying for it are one
-request — and this flag is what stands in for that on a deployment where nobody can reach the
-console yet.
+That one command creates the account, seeds the four roles, and makes the named person its owner
+and first unrestricted member. In the console the same act is **Create team account**; this command
+stands in for it on a deployment where nobody can reach the console yet.
 
 Nobody needs this command to get *somewhere to work*. Every user is given a **personal account** the
-first time they sign in: free, limited to a handful of projects, holding no members but themselves.
+first time they sign in, holding no members but themselves.
 The command above is for the first *shared* account. Everything `adminctl` does afterwards names the account it acts in:
 
 ```
@@ -627,11 +621,8 @@ published; it gates a check that runs after a certificate already exists.
 | `observation.full_resolution_window` | `ACME_OBSERVATION_FULL_RESOLUTION_WINDOW` | `336h` | How long every observation is kept before downsampling to at most one per domain per address per day. **Unmeasured** — nobody has signed off on a period, which is exactly why it is configuration and not a constant, the same honesty `challenge.interaction_retention` already carries above. |
 | `observation.retention` | `ACME_OBSERVATION_RETENTION` | `4320h` | How long a downsampled observation is kept before deletion. Also unmeasured, same reasoning. |
 
-**Observation is free.** No usage event, no charge, nothing on an invoice — only a published
-challenge is billed, and that does not change here. The per-domain fee an earlier design had
-considered would have been the thing bounding how often this connects to somebody else's
-production node; without it, `observation.interval`'s floor is that bound instead, which
-is why it is validated rather than trusted.
+Nothing else bounds how often observation connects to somebody else's production node, so
+`observation.interval`'s floor is that bound, which is why it is validated rather than trusted.
 
 ### `mail` — who the deployment is when it sends
 
@@ -670,7 +661,6 @@ arrives](troubleshooting.md#mail-that-is-sent-but-never-arrives).
 | Path | Variable | Default | Meaning |
 | --- | --- | --- | --- |
 | `limits.allow_account_creation` | `ACME_ALLOW_ACCOUNT_CREATION` | `false` | Opens account creation to any authenticated person. Creating an account creates a tenant, so a deployment authenticating a whole organisation usually wants this off. |
-| `limits.projects_per_personal_account` | `ACME_PROJECT_QUOTA` | `5` | How many projects one personal account may hold. Team accounts have no project quota; credit is their limit. Exceeding it is refused as a lack of room (409), not as a lack of authority (403). Zero or less turns the quota off. |
 | `log.level` | `ACME_LOG_LEVEL` | `info` | `debug` logs each expiry sweep and every DNS decision. |
 
 ## Operating it
@@ -729,6 +719,15 @@ live in PostgreSQL precisely so that a redeploy at the wrong moment does not fai
 > who run the deployment to `acmealias-admins` (authentik: *Directory → Groups*), nobody can sign in
 > to the staff console. `acme-admin` is left in place and no longer grants anything; delete it once
 > nobody needs it. Migration `000012` (staff sessions, the staff log, last sign-in times) applies
+> automatically.
+
+> **Upgrading to the release without payment: two settings are gone**
+>
+> `ACME_MONETIZED` (`limits.monetized`) and `ACME_PROJECT_QUOTA`
+> (`limits.projects_per_personal_account`) no longer exist. Both are ignored if still set, in the
+> environment or in a mounted configuration file — the loader does not refuse unknown keys — so
+> remove them at leisure. Personal accounts no longer have a project limit, and every account reads
+> its certificate history. Migration `000013` drops the unused account balance column and applies
 > automatically.
 
 > **Rolling back is not symmetric**

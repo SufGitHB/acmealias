@@ -36,24 +36,20 @@ offer a listing of all domains.
 - **WHEN** a member of staff searches while holding no access grant
 - **THEN** the search succeeds
 
-### Requirement: An account view shows who owns it, what is in it, and whether it is paid for
+### Requirement: An account view shows who owns it, what is in it, and whether it is suspended
 
 The staff surface SHALL show, for one account and without an access grant: its
-owner, its projects, and its credit status.
+owner, its projects, and whether it is suspended by staff.
 
-Credit status SHALL distinguish an account stopped by its balance from one
-suspended by staff, since these are indistinguishable from inside the customer's
-console and only staff can tell the customer which it is.
-
-#### Scenario: The commonest question is answered without a second lookup
+#### Scenario: The account is described without a second lookup
 
 - **WHEN** a member of staff opens an account
-- **THEN** its owner, its projects and its credit status are shown together
+- **THEN** its owner, its projects and its suspension state are shown together
 
-#### Scenario: The two stopped states are told apart
+#### Scenario: A suspension is visible
 
-- **WHEN** an account is stopped
-- **THEN** the view distinguishes an exhausted balance from a staff suspension
+- **WHEN** a member of staff opens an account that staff have suspended
+- **THEN** the view shows it as suspended
 
 ### Requirement: A search is recorded once, and not in the accounts it touched
 

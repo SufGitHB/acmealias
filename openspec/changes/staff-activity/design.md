@@ -735,8 +735,8 @@ Where the backend as built differs from, or settles something left open by, the 
   console's by swapping the slug — that is authentik's URL scheme, not OIDC, and would break the
   first provider that names things differently.
 - **Migration number.** `000012_staff_activity` — this change landed before
-  `remove-payment-self-host`, whose tasks name `000012_drop_account_credits`; that change must take
-  the next free number (`000013`) instead.
+  `remove-payment-self-host`, which therefore took the next free number
+  (`000013_drop_account_credits`).
 - **Customer sign-in time.** `createSession` stamps `users.last_signed_in_at` in its own statement
   right after the personal account is ensured, not in one transaction with it: the existing
   sign-in path is a sequence of idempotent statements, not a transaction, and a failure still fails

@@ -16,8 +16,7 @@ import (
 //
 // It exists because design C10 removed the account the migration used to seed:
 // a fresh deployment now has none at all, so something has to make the first
-// one, and until a team account can be bought (task group 5) that something is
-// the CLI. This is precisely the bootstrap case the package exists for — before
+// one, and before anybody can reach the console that something is the CLI. This is precisely the bootstrap case the package exists for — before
 // anyone has console access.
 //
 // The owner is named by their identity-provider SUBJECT, not by an email or a
@@ -28,17 +27,7 @@ import (
 // person on a new deployment.
 //
 // It is the ONE verb that does not take --account, for the obvious reason.
-//
-// credits is the opening balance. It is a parameter and not a zero because a
-// team account is created by funding it (design C8): an account with no credit
-// is suspended, so a CLI that made one would be handing an operator an account
-// that does not work and no explanation of why.
-//
-// UNLESS NOTHING IS CHARGED. `monetized` is config.Config.Monetized, and where
-// it is off the sentence above stops being true: an account at zero is not
-// suspended, because store.Usable stops consulting the balance. --credits is
-// then accepted at any value including the default, and simply recorded.
-func AccountCreate(ctx context.Context, db *gorm.DB, out io.Writer, slug, name, ownerSubject string, credits int64, monetized bool) error {
+func AccountCreate(ctx context.Context, db *gorm.DB, out io.Writer, slug, name, ownerSubject string) error {
 	switch {
 	case slug == "":
 		return fmt.Errorf("--slug is required")
@@ -46,20 +35,12 @@ func AccountCreate(ctx context.Context, db *gorm.DB, out io.Writer, slug, name, 
 		return fmt.Errorf("--name is required")
 	case ownerSubject == "":
 		return fmt.Errorf("--owner is required: the identity-provider subject of the person this account belongs to")
-	case monetized && !store.IsOfferedAmount(credits):
-		// The same fixed set the console's checkout takes, and for the same
-		// reason (design C8): --credits stands in for a purchase, and an
-		// amount this service does not sell would write an account.checkout
-		// entry indistinguishable in shape from a real one for money that
-		// could never have been paid. It also refuses zero and negatives,
-		// which would leave the account suspended from the moment it exists.
-		return fmt.Errorf("--credits must be one of %v EUR: %w", store.CheckoutAmounts, store.ErrAmountNotOffered)
 	}
 	user, err := store.FindOrCreateUser(ctx, db, ownerSubject, ownerSubject, "")
 	if err != nil {
 		return err
 	}
-	acc, err := store.CreateAccountWithOwner(ctx, db, slug, name, user.ID, credits, monetized)
+	acc, err := store.CreateAccountWithOwner(ctx, db, slug, name, user.ID)
 	if err != nil {
 		return err
 	}
@@ -83,27 +64,17 @@ func AccountCreate(ctx context.Context, db *gorm.DB, out io.Writer, slug, name, 
 			Action: authz.ActionAccountCreate, ObjectType: authz.ObjectAccount,
 			ObjectID: &id, ObjectLabel: acc.Slug,
 			After: map[string]any{"slug": acc.Slug, "name": acc.Name, "owner": ownerSubject},
-		}, {
-			// The opening credit as its own entry, in the same shape checkout
-			// writes: the audit trail should not be able to tell where an
-			// account's first credit came from by the shape of the row (C8).
-			Action: authz.ActionAccountCheckout, ObjectType: authz.ObjectAccount,
-			ObjectID: &id, ObjectLabel: acc.Slug,
-			After: map[string]any{
-				"amount": credits, "currency": "EUR",
-				"balanceBefore": int64(0), "balanceAfter": acc.Credits,
-			},
 		}}, nil
 	}); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "created account %q (%s), owned by %q, with %d EUR of credit\n", acc.Slug, acc.ID, ownerSubject, acc.Credits)
+	fmt.Fprintf(out, "created account %q (%s), owned by %q\n", acc.Slug, acc.ID, ownerSubject)
 	fmt.Fprintf(out, "seeded roles: ADMIN (unrestricted), CONFIG_ADMIN, KEY_ROTATION, READ_ONLY\n")
 	fmt.Fprintf(out, "use it with: acmeservice adminctl --account %s <noun> <verb>\n", acc.Slug)
 	return nil
 }
 
-// The three repair verbs below exist because of what an UPGRADE leaves behind,
+// The two repair verbs below exist because of what an UPGRADE leaves behind,
 // and they are the reason this file is not just AccountCreate.
 //
 // The internal edition's shared account survives an upgrade as a team account.
@@ -113,8 +84,8 @@ func AccountCreate(ctx context.Context, db *gorm.DB, out io.Writer, slug, name, 
 // before; and it has no owner to find, so the upgrade left it with a stand-in
 // user whose subject no identity provider issues. The account therefore holds the
 // deployment's entire inventory and nobody at all can reach it: not by selecting
-// it (mayAct reads account_members), not through the owner exception (the owner
-// cannot sign in), and not through checkout (same).
+// it (mayAct reads account_members), and not as its owner (the owner cannot sign
+// in).
 //
 // Nothing in the product could repair that. The console cannot, by construction —
 // every route into the account requires being in it — so the repair belongs
@@ -122,51 +93,6 @@ func AccountCreate(ctx context.Context, db *gorm.DB, out io.Writer, slug, name, 
 // authority is having the connection string. Without these verbs, restoring an
 // upgraded deployment means hand-written SQL against a schema with a trigger and
 // a partial unique index in it.
-
-// AccountCredit adds credit to a team account (design C8).
-//
-// The amount is checked against the same offered set the console's checkout is,
-// for the reason C8 gives: with no processor in the way, the only thing between
-// the balance and an arbitrary number is that no arbitrary number is accepted.
-// A staff tool is not an exception to that — it is the caller most likely to be
-// scripted, and a `--credits 1000000` typo here is silent.
-//
-// The audit entry is the SAME row a console checkout writes, deliberately: the
-// trail should not be able to tell where an account's credit came from by the
-// shape of the entry. The actor distinguishes them, which is what the actor is
-// for.
-func AccountCredit(ctx context.Context, db *gorm.DB, sc store.Scope, out io.Writer, credits int64) error {
-	if !store.IsOfferedAmount(credits) {
-		return fmt.Errorf("--credits must be one of %v EUR: %w", store.CheckoutAmounts, store.ErrAmountNotOffered)
-	}
-	acc, err := store.GetAccount(ctx, db, sc)
-	if err != nil {
-		return err
-	}
-	before := acc.Credits
-	var after *model.Account
-	if err := mutate(ctx, db, sc, func(tx *gorm.DB) ([]authz.Event, error) {
-		credited, err := store.Credit(ctx, tx, sc.AccountID(), credits)
-		if err != nil {
-			return nil, err
-		}
-		after = credited
-		id := credited.ID
-		return []authz.Event{{
-			Action: authz.ActionAccountCheckout, ObjectType: authz.ObjectAccount,
-			ObjectID: &id, ObjectLabel: credited.Slug,
-			Before: map[string]any{"credits": before},
-			After: map[string]any{
-				"amount": credits, "currency": "EUR",
-				"balanceBefore": before, "balanceAfter": credited.Credits,
-			},
-		}}, nil
-	}); err != nil {
-		return err
-	}
-	fmt.Fprintf(out, "credited %q with %d EUR: %d -> %d\n", after.Slug, credits, before, after.Credits)
-	return nil
-}
 
 // AccountTransfer hands a team account to a real person, and makes them a member
 // of it in the same transaction.

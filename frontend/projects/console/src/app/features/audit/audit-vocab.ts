@@ -88,26 +88,15 @@ export const ACTION_GROUPS: { label: string; actions: { value: string; label: st
   },
 ];
 
-/**
- * Actions that are said in words but not offered in the filter. account.checkout without a before
- * state is written beside account.create when an account is opened, so it reads "Account created"
- * too — and two "Account created" options in the Event filter are one too many.
- */
-const UNLISTED: Record<string, string> = { 'account.checkout': 'Account created' };
-
-const ACTION_LABELS = new Map([...ACTION_GROUPS.flatMap((g) => g.actions.map((a) => [a.value, a.label] as const)), ...Object.entries(UNLISTED)]);
+const ACTION_LABELS = new Map(ACTION_GROUPS.flatMap((g) => g.actions.map((a) => [a.value, a.label] as const)));
 const TYPES = new Map(OBJECT_TYPES.map((t) => [t.value, t]));
 const PAST: Record<string, string> = { create: 'created', update: 'changed', delete: 'deleted' };
 
 /**
  * "Node deleted". An action this table does not know (an old `load_balancer.create`, a word added to
  * the service later) is still said in words: its object and its verb, from the identifier.
- *
- * account.checkout is written twice in two senses: beside account.create when an account is opened
- * (no before state), and when credit is added later (a before balance). Only the second is news.
  */
-export function eventLabel(action: string, before?: unknown): string {
-  if (action === 'account.checkout' && before != null) return 'Credit added';
+export function eventLabel(action: string): string {
   const known = ACTION_LABELS.get(action);
   if (known) return known;
   const [obj, verb = ''] = action.split('.');
@@ -134,8 +123,6 @@ const FIELD_LABELS: Record<string, string> = {
   ipv4: 'IPv4',
   ipv6: 'IPv6',
   fqdn: 'Domain',
-  balanceBefore: 'Balance before',
-  balanceAfter: 'Balance after',
   restrictToNodes: 'Only from nodes',
   expiresAt: 'Expires',
   createdAt: 'Created',

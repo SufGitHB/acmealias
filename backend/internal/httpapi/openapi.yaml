@@ -98,9 +98,9 @@ components:
       type: object
       description: |
         An account is `personal` or `team`, fixed at creation, and neither becomes the other.
-        A personal account is materialized for every user at their first sign-in: it is free, has
-        no balance, holds no roles or members, and is limited by a project quota. A team account is
-        created by funding it, has no project quota, and works only while `credits` is above zero.
+        A personal account is materialized for every user at their first sign-in: it has one
+        member, its owner, holds no roles and cannot be transferred. A team account can have
+        members and roles, and can be transferred.
       properties:
         id: { type: string, format: uuid }
         slug: { type: string }
@@ -111,22 +111,12 @@ components:
         owner:
           type: boolean
           description: Whether the caller is the person this account answers to.
-        credits:
-          type: integer
-          format: int64
-          description: The balance, in EUR. Always 0 for a personal account, which has no balance.
         suspended:
           type: boolean
           description: |
-            Whether the account is unusable. A suspended account is still listed, because its owner
-            is the only person who can restore it.
+            Whether the operator of this service has suspended the account. A suspended account
+            is still listed, so that it does not seem to have vanished, and cannot be selected.
         suspendedReason: { type: string }
-    CheckoutAmounts:
-      type: object
-      description: The amounts a checkout may ask for. An amount outside this set is refused.
-      properties:
-        amounts: { type: array, items: { type: integer, format: int64 } }
-        currency: { type: string }
     Project:
       type: object
       description: |
@@ -231,7 +221,7 @@ components:
         # rather than as an error.
         roleId: { type: string, format: uuid }
         roleName: { type: string }
-        # True for the person the account is billed to. They are always a member
+        # True for the person who owns the account. They are always a member
         # of the unrestricted role and cannot be removed from it — the account
         # has to be transferred first — so a client offering a "remove" control
         # should not offer it on this row.
@@ -405,11 +395,10 @@ paths:
             application/json:
               schema: { type: array, items: { $ref: "#/components/schemas/Account" } }
     post:
-      summary: Buy a team account
+      summary: Create a team account
       description: |
-        Creating a team account and funding it are one act, in one transaction: no team account
-        exists that has never been funded. The body carries `slug`, `name` and an `amount` from
-        the offered set; an amount outside it is refused.
+        The body carries `slug` and `name`. The caller becomes the owner and first member, and the
+        new account is selected.
 
         Refused unless the deployment enables it. A deployment authenticating a whole organization
         does not want every person in it able to create a tenant.
@@ -417,45 +406,8 @@ paths:
         There is no route that creates a PERSONAL account. Every user has one because they are a
         user; it appears at their first sign-in.
       responses:
-        "201": { description: Created and funded }
-        "400": { description: The amount is not one this service offers }
+        "201": { description: Created }
         "403": { description: Account creation is not enabled here }
-
-  /checkout/amounts:
-    get:
-      summary: The amounts a checkout may ask for
-      description: Reachable with no account selected; it is what the buy screen renders.
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/CheckoutAmounts" }
-
-  /accounts/{accountId}/checkout:
-    post:
-      summary: Add credit to an account
-      description: |
-        Deliberately NOT an account-scoped route. Every route under the scoped group is refused
-        for a suspended account, and the person this exists for is the owner of exactly such an
-        account — gating it on the account working would mean nobody could ever pay for one.
-
-        What gates it instead is ownership: only the person the account answers to may add credit.
-        The amount comes from the offered set.
-
-        Because the account is named in the path and there is no selection to check it against,
-        a caller who does not own it is answered NOT FOUND rather than forbidden — the same
-        answer as for an account that does not exist, so the route cannot be used to confirm
-        that a guessed identifier names a real account.
-      parameters: [{ $ref: "#/components/parameters/accountId" }]
-      responses:
-        "200":
-          description: The new balance
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Account" }
-        "400": { description: The amount is not one this service offers }
-        "404": { description: No such account, or it is not yours; the two are indistinguishable }
 
   /accounts/{accountId}/select:
     post:
@@ -463,13 +415,12 @@ paths:
       description: |
         Membership is re-evaluated here, so a revoked membership takes effect at the switch.
 
-        A suspended team account cannot be selected by a member — but it CAN be selected by its
-        owner, who then reaches its balance and checkout and nothing else. Without that exception
-        a suspended account would be unreachable by the only person who can restore it.
+        A team account the operator of this service has suspended cannot be selected by anybody,
+        its owner included.
       parameters: [{ $ref: "#/components/parameters/accountId" }]
       responses:
         "204": { description: Selected }
-        "402": { description: The account is suspended and the caller is not its owner }
+        "403": { description: The account is suspended by the operator of this service }
         "404": { $ref: "#/components/responses/NotFound" }
 
   /accounts/{accountId}/projects:
@@ -499,14 +450,9 @@ paths:
       summary: Create a project
       description: |
         Governed by membership of the account's unrestricted role, not by a grant.
-
-        A personal account holds a configured number of projects — five by default. A team
-        account has no project quota at all; its balance is what limits it. Exceeding the quota is
-        a 409 and not a 403: it is a lack of room, not a lack of authority, and the remedy is to
-        delete a project or move to a team account rather than to ask somebody for a grant.
       responses:
         "201": { description: Created }
-        "409": { description: The account is full, or no account is selected }
+        "409": { $ref: "#/components/responses/NoAccountSelected" }
 
   /accounts/{accountId}/projects/{id}:
     parameters:
@@ -621,17 +567,6 @@ paths:
       summary: Every observation of this domain, newest first
       responses:
         "200": { description: OK }
-        "418":
-          description: >
-            Not available on a personal account. This is the one response in this
-            document with a description rather than "OK", and it is here because
-            no generator infers a teapot and every one of them omits it silently.
-            The history is part of a team account; a personal account is served
-            the current state and not the history. It is deliberately NOT 403,
-            402 or 409: nothing is wrong with the caller's authority, nothing is
-            unpaid, and the account is not the wrong SHAPE for the request — the
-            feature is withheld commercially, which is what the `message` body
-            says. Read the message, not the number.
   /accounts/{accountId}/domains/{id}/acme-dns:
     parameters:
       - { $ref: "#/components/parameters/accountId" }

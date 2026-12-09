@@ -6,8 +6,8 @@ absolute: there is no expression in the tenant permission language that names an
 account.
 
 This change is about the people who nevertheless have to. Support engineers diagnosing a customer's
-CNAME, abuse handlers suspending an account, billing operators granting a credit, platform engineers
-and whoever has to repair an account whose only administrator has left.
+CNAME, abuse handlers suspending an account, platform engineers and whoever has to repair an
+account whose only administrator has left.
 
 Today all of that is done by `internal/adminctl` against the datastore, authorized by possession of
 the connection string. That works while every row belongs to us and stops working the day one does
@@ -260,11 +260,10 @@ the minute.
 
 The case that default gets wrong is real and needs to be visible rather than prevented. Cross-account
 membership is ordinary — `account-invitations` exists to create it. So a person may belong to
-`evilcorp`, which is being suspended, and to `legitcorp`, a paying customer who invited them as an
+`evilcorp`, which is being suspended, and to `legitcorp`, a legitimate account that invited them as an
 operator. Blocking the identity locks them out of `legitcorp` too; and if they were `legitcorp`'s only
-owner, that account now has nobody who can sign in, add a member, or buy credits — while it continues
-to accrue zone-time against a balance nobody can top up. A paying customer bricked by someone else's
-behaviour, silently.
+owner, that account now has nobody who can sign in, add a member, or hand ownership on. A legitimate
+customer bricked by someone else's behaviour, silently.
 
 **The decision is to keep the strict default and make the collateral visible at the moment of
 deciding.** Before the block is applied, the operation reports every other account the affected
@@ -315,7 +314,7 @@ the address is used, rather than watching an invitation silently never arrive.
 
 **Adding an entry is not retroactive by default.** New signups and new zones are refused; existing
 accounts and existing zones are *flagged for review* rather than cut off. Adding `.example` to the
-list at 14:00 must not take three paying customers off the internet at 14:01 as a side effect of an
+list at 14:00 must not take three legitimate customers off the internet at 14:01 as a side effect of an
 edit — that is the same class of accident as the collateral block in S11, and the remedy is the same:
 surface it, let a person decide. Retroactive enforcement remains available as an explicit action per
 flagged object.
@@ -329,7 +328,7 @@ first refused signup is a known consequence rather than a surprise.
 ### S13. Finding is not reading, and the two need different rules
 
 Support begins with a question that names something a customer said — a domain
-that will not renew, a company name on an invoice, an email address on a ticket —
+that will not renew, a company name in an email, an email address on a ticket —
 and ends at an account. Nothing in S3's access grants helps with that step: a
 grant names ONE account, so it presupposes the answer to the question being
 asked.
@@ -353,7 +352,7 @@ things you must already know to be asking:
   justification is that the searcher supplies it — this is a LOOKUP, not a
   listing, and a query that returns nothing tells you nothing you did not have.
 - **Accounts** — by account name and by owner. With, per account: its projects,
-  its owner, and its credit status.
+  its owner, and whether it is suspended.
 
 **What search must never return is contents.** Not a load balancer's nodes, not
 an API key, not an audit entry, not a challenge value. The moment it does, it is
@@ -424,9 +423,8 @@ added here.
 
 Support already has a better handle than any number we could invent: the address
 the person is writing from, which they cannot mistype and we do not have to teach
-them. Team accounts additionally have slugs. What actually forces a reference is
-**invoicing**, and that arrives with payment in `public-edition` — inventing one
-now means guessing what a document we have not designed needs to carry.
+them. Team accounts additionally have slugs. Nothing yet forces a reference to
+exist, and inventing one now means guessing what it will be needed for.
 
 **The constraint to carry forward, whenever it is added: an account reference
 must never become an authentication factor.** Knowing it must grant nothing. This
@@ -450,21 +448,7 @@ how many results came back. The tenant learns nothing, and correctly: nobody
 looked *into* their account. When somebody does, S3's grant is what records it,
 in their trail, attributed to `Support` with a reason.
 
-### S15. Credit status is shown because it is the commonest explanation
-
-An account's credit status appears in search results and on the account view,
-beside its owner and its projects.
-
-It earns that place: once a team account stops working when it runs out of
-credit (`personal-and-team-accounts` C4), "it has stopped working" and "it has run
-out of credit" are the same incident most of the time. A support surface that
-makes the answer to the most frequent question a second lookup is a support
-surface that wastes the first minute of every ticket.
-
-It also shows what the customer cannot: whether the account is suspended by US
-rather than by its balance (C6). Those two look identical from inside the
-console — the account does not work — and only staff can tell them apart, which
-means only staff can tell the customer which one it is.
+### S15. Withdrawn (credit status went with payment, `remove-payment-self-host` D9)
 
 ### S16. Components go in `shared` by default; only a reason keeps one out
 
@@ -544,7 +528,7 @@ plane's guard rather than the tenant's.
    existing rows as `tenant_visible = true` with a null presented identity, since every existing row
    was written by the tenant itself.
 4. Add `ScopeForStaffAccess` and the guard middleware for staff routes.
-5. Add the staff routes: open and close access, suspend, credit, lifecycle, ownership reassignment,
+5. Add the staff routes: open and close access, suspend, lifecycle, ownership reassignment,
    platform administration.
 6. Filter the tenant audit view to `tenant_visible`, selecting the presented identity.
 7. Mark `SourceCLI` entries touching tenant inventory as `tenant_visible`; update `docs/` to describe
@@ -560,8 +544,8 @@ this change.
   gone, so the period must be stated rather than "forever by omission". Two years is the working
   assumption.
 - **Does a suspended account's data survive, and for how long?** S10 stops serving; it does not
-  delete. Deletion after a terminal period is the same open question `metering-and-credits` raises,
-  and should be answered once for both.
+  delete. Deletion after a terminal period should be answered once, for every reason an account can
+  end.
 - **Should opening access require a second employee's approval?** The structure supports it and the
   audit trail would show it. Left as policy: it is a change to who may call one route, not to what the
   route does.
@@ -571,6 +555,6 @@ this change.
 - **Does a tenant get notified, or only shown?** The entries are readable in their trail. Pushing a
   notification when support opens access is a stronger transparency posture and a possible source of
   alarm; deferred.
-- **Where does staff read recording live physically** — its own table, or an events store shared with
-  `metering-and-credits`? Both want append-only, high-volume, independently retained storage. Worth
-  deciding once that change exists rather than inventing two.
+- **Where does staff read recording live physically** — its own table, or a general events store?
+  It wants append-only, high-volume, independently retained storage. Worth deciding once a second
+  user of such a store exists rather than inventing two.

@@ -82,57 +82,6 @@ type Config struct {
 	// internet.
 	AllowAccountCreation bool
 
-	// Monetized decides whether an account's balance means anything
-	// (ACME_MONETIZED, default FALSE).
-	//
-	// The credit machinery is built and wired and this switch does not remove
-	// any of it: balances are still stored, top-ups still recorded, the audit
-	// trail still carries them. What it decides is whether the balance GATES
-	// anything, and whether the console shows a price anywhere.
-	//
-	// Off, which is the default and what this deployment runs: a team account is
-	// created without a payment and works with a balance of zero, because a
-	// balance of zero is not a statement about a customer who was never asked
-	// for money. store.Usable takes it for exactly this reason, so the one place
-	// the usability rule lives (design C3, C6) stays the one place.
-	//
-	// REJECTED: creating team accounts with an enormous balance instead. It is
-	// two lines rather than this, and it writes a fiction into the column the
-	// day the answer is meant to change — every account created while the
-	// service was free would carry a nine-million-euro balance that somebody has
-	// to unpick before the first real charge, and the credit check would still
-	// be running, refusing anybody whose fiction ran out. A switch says what is
-	// true, which is that nobody is being charged yet.
-	Monetized bool
-
-	// ProjectsPerPersonalAccount is how many projects a personal account may
-	// hold (ACME_PROJECT_QUOTA, default 5; design C13).
-	//
-	// WHAT IT COUNTS CHANGED WHILE ITS NAME AND VALUE DID NOT. Before
-	// collapse-project-and-loadbalancer a project was a folder holding
-	// unlimited load balancers, and everything a customer configured hung off
-	// the load balancer — so five projects bounded almost nothing and the real
-	// limits were per-domain billing and the activation gate. A project IS the
-	// load balancer now, so this bounds the thing that actually costs
-	// something: somebody who wants staging and production has two of their
-	// five. The number is unchanged here because what it should be is a pricing
-	// question, not an engineering one (design L3).
-	//
-	// A number rather than a constant because it is a pricing decision wearing
-	// an engineering hat: pricing changes on a different clock from deployments,
-	// and the first time one customer needs six is the day a constant becomes a
-	// migration.
-	//
-	// It applies to PERSONAL accounts only. A team account has no project quota
-	// at all — what limits it is its balance, and capping projects on top of
-	// metering would charge twice for the same growth, once in money and once in
-	// permission.
-	//
-	// Zero or less means no quota, which is how a deployment turns it off. It is
-	// spelled that way rather than with a second boolean because "how many" and
-	// "whether" are the same question asked once.
-	ProjectsPerPersonalAccount int
-
 	// The three invitation limits (account-invitations V9). Inviting is the
 	// first thing an ordinary tenant can do that makes this service send mail
 	// to an address of their choosing, and the reputational cost of that being
@@ -554,7 +503,7 @@ func typeCheck(errs *loadErrors, isSet func(string) bool) func(*koanf.Koanf) err
 				}
 				set(b.path, uint32(v))
 			case kindInt:
-				// A plain count — a quota, today. Zero on an unparseable
+				// A plain count. Zero on an unparseable
 				// value rather than the default, for the same reason every
 				// branch here does: an operator who typed a number wrong
 				// should see the setting refused, not silently get the

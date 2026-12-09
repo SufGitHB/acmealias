@@ -573,10 +573,9 @@ entries:
   # --- bounding the mail this flow will send for anybody who asks --------------
   #
   # ONE SURFACE IS GENUINELY NEW HERE and it is not the general abuse question.
-  # Most of that is answered elsewhere and does not reopen: five projects on a
-  # personal account, per-domain billing on a team one, and a domain that answers
-  # no challenge until its delegation has been seen — none of which an unapproved
-  # person reaches. What IS new is that an unauthenticated stranger can now cause
+  # Most of that is answered elsewhere and does not reopen: a domain answers no
+  # challenge until its delegation has been seen, and an unapproved person reaches
+  # nothing at all. What IS new is that an unauthenticated stranger can now cause
   # us to send mail to an arbitrary address, which is a spam vector pointed at
   # third parties (design S10).
   #

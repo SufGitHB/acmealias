@@ -92,7 +92,7 @@ test-go:
     - cd backend && go test ./...
 
 # TWO IMAGES, not one, and they are separate because they change on completely
-# different cadences. A price table on the marketing site is edited far more
+# different cadences. A page on the marketing site is edited far more
 # often than a DNS server, and one image would mean redeploying the thing that
 # answers challenges in order to fix a typo.
 #

@@ -1,6 +1,6 @@
 ## 1. The staff plane
 
-- [ ] 1.1 Replace the `Action` constants and the `permissions` matrix in `internal/authz` with the staff vocabulary (`support.access.open`, `account.suspend`, `account.credit.grant`, `account.ownership.reassign`, `account.lifecycle`, `platform.admin`, `staff.audit.read`)
+- [ ] 1.1 Replace the `Action` constants and the `permissions` matrix in `internal/authz` with the staff vocabulary (`support.access.open`, `account.suspend`, `account.ownership.reassign`, `account.lifecycle`, `platform.admin`, `staff.audit.read`)
 - [ ] 1.2 Repoint the `ACME_*_GROUP` settings at staff permissions; keep the no-permission refusal reporting the observed groups
 - [ ] 1.3 Add a test asserting no staff permission takes an object, identifier or pattern (design S2)
 - [ ] 1.4 Add a test asserting the staff guard evaluates no tenant grant, and the tenant guard evaluates no staff permission
@@ -72,14 +72,13 @@
 - [ ] 6.10 Tests: suspend/restore round-trips a customer-disabled zone as disabled; a suspension opens no access grant; a suffix entry catches a subdomain; adding an entry serves an existing matching zone unchanged
 - [ ] 6.11 Document the abuse response commitment of twelve hours alongside the operation; it is published on the public site by `public-edition` tasks 7.6 and U11
 
-## Search and the account view (design S13, S14, S15)
+## Search and the account view (design S13, S14)
 
 - [ ] Implement cross-account search: projects by project name and by domain name, accounts by account name and by owner. It requires NO access grant — a grant names one account and therefore presupposes the answer to the question being asked (S13)
 - [ ] Return identifiers and status ONLY. Never a load balancer's nodes, a credential, an audit entry or a challenge value. The moment search returns contents it is S3's access grant without the reason or the expiry, and a support engineer who can read everything by searching has no incentive to open one (S13)
 - [ ] A domain is reachable only by SUPPLYING one. Offer no listing of all domains: a list of our accounts is a fact about our business, a list of our customers' domains is a map of theirs (S13)
 - [ ] These are cross-account reads over policied tables, so they go through `store.CrossAccount` and are written to be obvious. RLS empties rather than fails, and a scopeless read here would return nothing and look like "no results" (tenancy-and-permissions 2.12)
-- [ ] The account view shows owner, projects and credit status together (S15)
-- [ ] Credit status distinguishes an exhausted balance from a staff suspension. Those are identical from inside the customer's console, and only staff can tell the customer which one it is (S15, personal-and-team-accounts C6)
+- [ ] The account view shows owner, projects and whether the account is suspended, together (S13)
 - [ ] A search writes ONE staff-plane read record, never one per matched account. Forty tenants must not each find an entry about a question that was not about them, and the tenant who was the answer must not find theirs indistinguishable from thirty-nine coincidences (S14)
 - [ ] Build these in the staff console at `frontend/projects/admin`, which exists with a single overview screen
 - [ ] Put every component this change adds in `frontend/projects/shared` unless there is a stated reason it belongs to one surface. The staff account view and the customer's own views should be the SAME table — two implementations drift, and the drift is found during an incident when the two people on the call are describing different screens (S16)
@@ -90,4 +89,4 @@
 - [ ] Include the account NAME. It is what a customer says on the phone — "we're Acme GmbH", never their slug — and asking somebody for a slug is asking them to know how we store their account. It is the weakest of the four (free text, not unique, two customers may share one) and that is acceptable: the filter promises a shorter list, not a single result (S17)
 - [ ] Personal accounts have no slug (C1), so they are reachable by owner email or id — make sure the filter finds them (S17, S18)
 - [ ] Accept the scan. `ILIKE '%…%'` is served by no ordinary index, which is correct at a business's worth of accounts and stops being correct at some size — the answer then is a trigram index, not a different interface. Record it so nobody later concludes the design was wrong (S17)
-- [ ] Do NOT invent an account number. Support has the address the person is writing from, team accounts have slugs, and what forces a reference is invoicing, which arrives with payment. When one is added it MUST NOT become an authentication factor: knowing it must grant nothing, and that failure arrives by drift rather than by decision (S18)
+- [ ] Do NOT invent an account number. Support has the address the person is writing from, team accounts have slugs, and nothing forces a reference yet. When one is added it MUST NOT become an authentication factor: knowing it must grant nothing, and that failure arrives by drift rather than by decision (S18)

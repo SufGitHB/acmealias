@@ -15,7 +15,6 @@ function account(over: Partial<Account>): Account {
     selected: false,
     kind: 'team',
     owner: true,
-    credits: 100,
     suspended: false,
     ...over,
   };

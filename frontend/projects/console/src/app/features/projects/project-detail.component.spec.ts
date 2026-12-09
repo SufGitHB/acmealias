@@ -512,14 +512,14 @@ describe('ProjectDetailComponent', () => {
 
   // --- the one domain that needs somebody -----------------------------------
 
-  const waiting = () => domain({ id: 'd-2', name: 'checkout.example.com', challengeName: '_acme-challenge.checkout.example.com', lastCheckedAt: null, lastSuccessAt: null });
+  const waiting = () => domain({ id: 'd-2', name: 'waiting.example.com', challengeName: '_acme-challenge.waiting.example.com', lastCheckedAt: null, lastSuccessAt: null });
 
   it('lists the domains that need their CNAME first', () => {
     const fixture = open(project([domain(), waiting()]));
     expect(fixture.componentInstance.sortedDomains().map((d) => d.id)).toEqual(['d-2', 'd-1']);
     fixture.detectChanges();
     const first = fixture.nativeElement.querySelector('tbody tr td');
-    expect(first.textContent).toContain('checkout.example.com');
+    expect(first.textContent).toContain('waiting.example.com');
   });
 
   it('names a waiting domain on Overview once the checklist is gone, with the way to its record', () => {
@@ -530,13 +530,13 @@ describe('ProjectDetailComponent', () => {
     fixture.detectChanges();
     expect(fixture.componentInstance.nextStep()).toBeNull();
     const line = fixture.nativeElement.querySelector('.attention') as HTMLElement;
-    expect(line.textContent).toContain('checkout.example.com');
+    expect(line.textContent).toContain('waiting.example.com');
     expect(line.textContent).toContain('needs its CNAME');
 
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     (line.querySelector('button') as HTMLButtonElement).click();
     // The same way as the waiting pill: one URL names the tab and the record row to bring into view.
-    expect(navigate).toHaveBeenCalledWith([], { queryParams: { tab: 'domains', record: '_acme-challenge.checkout.example.com' } });
+    expect(navigate).toHaveBeenCalledWith([], { queryParams: { tab: 'domains', record: '_acme-challenge.waiting.example.com' } });
   });
 
   it('marks the record named by ?record= once the Domains tab shows the project', () => {
@@ -544,13 +544,13 @@ describe('ProjectDetailComponent', () => {
     const fixture = TestBed.createComponent(ProjectDetailComponent);
     fixture.componentRef.setInput('id', '7');
     fixture.componentRef.setInput('tab', 'domains');
-    fixture.componentRef.setInput('record', '_acme-challenge.checkout.example.com');
+    fixture.componentRef.setInput('record', '_acme-challenge.waiting.example.com');
     fixture.detectChanges();
     expect(fixture.componentInstance.recordFocus()).toBeNull(); // nothing to mark before the project arrives
     http.expectOne(`${BASE}/projects/7`).flush(project([domain(), waiting()]));
     fixture.detectChanges();
     answerPanels();
-    expect(fixture.componentInstance.recordFocus()?.name).toBe('_acme-challenge.checkout.example.com');
+    expect(fixture.componentInstance.recordFocus()?.name).toBe('_acme-challenge.waiting.example.com');
     // The tint fades; the URL keeps naming the record.
     vi.advanceTimersByTime(2500);
     expect(fixture.componentInstance.recordFocus()).toBeNull();
@@ -565,14 +565,14 @@ describe('ProjectDetailComponent', () => {
     expect(pills[0].textContent).toContain('waiting for delegation');
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     pills[0].click();
-    expect(navigate).toHaveBeenCalledWith([], { queryParams: { tab: 'domains', record: '_acme-challenge.checkout.example.com' } });
+    expect(navigate).toHaveBeenCalledWith([], { queryParams: { tab: 'domains', record: '_acme-challenge.waiting.example.com' } });
     // Pressed again for the record the URL already names: no navigation, the row is marked directly.
-    fixture.componentRef.setInput('record', '_acme-challenge.checkout.example.com');
+    fixture.componentRef.setInput('record', '_acme-challenge.waiting.example.com');
     fixture.componentInstance.recordFocus.set(null);
     navigate.mockClear();
     pills[0].click();
     expect(navigate).not.toHaveBeenCalled();
-    expect(fixture.componentInstance.recordFocus()?.name).toBe('_acme-challenge.checkout.example.com');
+    expect(fixture.componentInstance.recordFocus()?.name).toBe('_acme-challenge.waiting.example.com');
   });
 
   it('prints the domain alone on its row: the delegation lives in the records table', () => {

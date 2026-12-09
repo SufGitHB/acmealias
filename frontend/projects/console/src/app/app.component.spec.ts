@@ -15,27 +15,19 @@ function account(over: Partial<Account>): Account {
     selected: true,
     kind: 'team',
     owner: true,
-    credits: 100,
     suspended: false,
     ...over,
   };
 }
 
-/**
- * A signed-in session.
- *
- * `monetized` defaults to FALSE, which is what this deployment runs and therefore what most of
- * these tests should be asserting against. The one test about the balance warning passes true,
- * because a warning about running out of credit is only a fact where credit runs out.
- */
-function signedIn(monetized = false, staff: Partial<Me> = {}): void {
+/** A signed-in session. */
+function signedIn(staff: Partial<Me> = {}): void {
   TestBed.inject(SessionService).me.set({
     subject: 'idp|1',
     displayName: 'Reader',
     groups: [],
     roles: [],
     permissions: [],
-    monetized,
     selectedAccountId: 'acct-1',
     ...staff,
   });
@@ -89,7 +81,7 @@ describe('AppComponent', () => {
   it('lists the same places in a personal account, with no entry for team accounts', () => {
     // Adding a team account is the switcher's job; the sidebar is the map of this account.
     signedIn();
-    TestBed.inject(AccountsService).accounts.set([account({ kind: 'personal', credits: 0 })]);
+    TestBed.inject(AccountsService).accounts.set([account({ kind: 'personal' })]);
     const fixture = TestBed.createComponent(AppComponent);
     fixture.detectChanges();
     expect(fixture.componentInstance.nav().map((i) => i.label)).toEqual(['Projects', 'Audit', 'Settings']);
@@ -121,34 +113,12 @@ describe('AppComponent', () => {
   });
 
   it('offers nothing but the one screen a suspended account has', () => {
-    // Not the console in read-only (design C5): the owner is here to see the balance and pay.
+    // Not the console in read-only: the account has one screen, the suspended notice.
     signedIn();
-    TestBed.inject(AccountsService).accounts.set([account({ credits: 0, suspended: true })]);
+    TestBed.inject(AccountsService).accounts.set([account({ suspended: true })]);
     const fixture = TestBed.createComponent(AppComponent);
     fixture.detectChanges();
     expect(fixture.componentInstance.nav()).toEqual([]);
-  });
-
-  it('warns before the balance reaches zero, where a balance means something', () => {
-    signedIn(true);
-    TestBed.inject(AccountsService).accounts.set([account({ credits: 10 })]);
-    const fixture = TestBed.createComponent(AppComponent);
-    fixture.detectChanges();
-    expect(fixture.componentInstance.lowBalance()?.credits).toBe(10);
-    expect(fixture.nativeElement.textContent).toContain('stop renewing');
-  });
-
-  it('says nothing about a balance where nothing is charged', () => {
-    // The warning names a consequence — at zero the account stops — that an unmonetized
-    // deployment never carries out, because store.Usable ignores the balance there. Showing it
-    // would be threatening somebody with a refusal that cannot happen.
-    signedIn(false);
-    TestBed.inject(AccountsService).accounts.set([account({ credits: 10 })]);
-    const fixture = TestBed.createComponent(AppComponent);
-    fixture.detectChanges();
-    expect(fixture.componentInstance.lowBalance()).toBeNull();
-    expect(fixture.nativeElement.textContent).not.toContain('stop renewing');
-    expect(fixture.nativeElement.textContent).not.toContain('EUR');
   });
 
   it('prompts when the session has expired', () => {
@@ -179,7 +149,7 @@ describe('AppComponent', () => {
     }
 
     it('is in the user menu for staff, opening the staff console in a new tab', () => {
-      signedIn(false, { staff: true, staffConsoleUrl: 'http://admin.localhost' });
+      signedIn({ staff: true, staffConsoleUrl: 'http://admin.localhost' });
       const link = [...userMenu().querySelectorAll<HTMLAnchorElement>('a[role="menuitem"]')].find((a) => a.textContent?.includes('Staff console'));
       expect(link).toBeDefined();
       expect(link!.getAttribute('href')).toBe('http://admin.localhost');
@@ -188,7 +158,7 @@ describe('AppComponent', () => {
     });
 
     it('offers the other theme as one item, and switches to it', () => {
-      signedIn(false, { staff: false, staffConsoleUrl: null });
+      signedIn({ staff: false, staffConsoleUrl: null });
       const theme = TestBed.inject(Theme);
       theme.set('light');
       const menu = userMenu();
@@ -202,7 +172,7 @@ describe('AppComponent', () => {
     });
 
     it('is absent, not disabled, for somebody who is not staff', () => {
-      signedIn(false, { staff: false, staffConsoleUrl: null });
+      signedIn({ staff: false, staffConsoleUrl: null });
       const menu = userMenu();
       expect(menu.textContent).not.toContain('Staff console');
       expect(menu.querySelector('[href*="admin"]')).toBeNull();

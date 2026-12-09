@@ -4,7 +4,7 @@ import { provideHttpClient, withXhr } from '@angular/common/http';
 import { provideRouter, Router } from '@angular/router';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { AuditComponent } from './audit.component';
-import { ACTION_GROUPS, eventLabel } from './audit-vocab';
+import { ACTION_GROUPS } from './audit-vocab';
 function entry(over: Partial<AuditEntry> = {}): AuditEntry {
   return {
     id: '00000000-0000-7000-8000-000000000001',
@@ -335,7 +335,5 @@ describe('AuditComponent', () => {
   it('offers each event once in the filter', () => {
     const labels = ACTION_GROUPS.flatMap((g) => g.actions.map((a) => a.label));
     expect(new Set(labels).size).toBe(labels.length);
-    // Still said in words where it is written.
-    expect(eventLabel('account.checkout')).toBe('Account created');
   });
 });

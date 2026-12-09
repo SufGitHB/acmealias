@@ -88,7 +88,7 @@ Projects
 
 Audit                              who changed what
 Settings
-├── Account                        the account itself, and its credits
+├── Account                        the account itself
 ├── Members                        who is in it, and invitations
 ├── Roles                          who may do what, and to which objects
 └── System keys                    keys that are not tied to one project
@@ -294,10 +294,7 @@ address, per address family, for every domain where the switch is on.
 
 **It is off until you turn it on, per domain.** Nothing is dialled for a domain until its own
 switch — behind the shield icon (**Observation settings**) on the domain's row — is switched on; the connections this makes
-are to machines the customer told us about, for a check the customer opted into. **It costs
-nothing.** Observation is not metered and is not going to be: only a published challenge is
-billed. The switch says so where you flip it, because a switch on a product that bills for other
-things and says nothing about price reads as a new charge nobody agreed to.
+are to machines the customer told us about, for a check the customer opted into.
 
 We only ever read. No certificate and no private key belonging to the customer, or to anyone
 else, is ever obtained, held or installed by this service — this is the same kind of connection a
@@ -336,9 +333,8 @@ position to make. Click the dot: it lists every node address, family within node
 attempt reads as **could not be examined** rather than as a blank row — the check ran and has
 nothing to report, which is a different fact from the check never having run.
 
-History — every past observation for this domain, not only the latest — is part of a team
-account. Opened on a personal account, the dialog says so plainly instead of showing an empty
-section.
+History — every past observation for this domain, not only the latest — is shown under it, on
+every account.
 
 ## API keys
 
@@ -515,7 +511,7 @@ holding a link sent to an address is itself proof of controlling that address, s
 address to my account" button would let anybody who was forwarded the message do exactly what the
 paragraph above says they cannot.
 
-For a membership of a company's billing account that is arguably the right outcome — the membership
+For a membership of a company's team account that is arguably the right outcome — the membership
 belongs to the work identity and survives a personal address changing — but it will generate
 support questions, and the answer is "create the work account", not "we can move it for you".
 
@@ -558,7 +554,7 @@ to find a dead link. If that happens, re-send it: that is one click and a fresh 
 
 ## Settings
 
-Four tabs: **Account** (the account itself, and its credits), **Members** (who is in it, and invitations), **Roles**
+Four tabs: **Account** (the account itself), **Members** (who is in it, and invitations), **Roles**
 (see [Roles](#roles)) and **System keys**. A personal account has only the Account tab.
 
 There is no effective-configuration or sessions screen any more. Nothing outside this account

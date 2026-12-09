@@ -54,32 +54,29 @@ func clearSelection(t *testing.T, v *adminEnv, cl *client) {
 	}
 }
 
-// TestIntegrationMeAnswersInASuspendedAccount is the screen design C5 asks for,
-// asserted at the one route that has to work for it to render at all.
+// TestIntegrationMeAnswersInASuspendedAccount is the route that has to work for
+// the console to say an account is suspended at all.
 //
-// C4 lets the owner of a suspended account select it, because otherwise nobody
-// can ever pay for one. Everything they then reach is refused with 402, which is
-// correct — except that the console shell starts by asking /me who it is talking
-// to, and /me resolved the caller's authority through the same scope that
-// refuses a suspended account. An owner who did exactly what the design tells
-// them to do got a 402 for their own identity: no name, no navigation, no
-// checkout button, because the console's session loader treats a failed /me as
-// "not signed in".
+// An account can be suspended while a session has it selected. Everything the
+// session then reaches is refused with 403, which is correct — except that the
+// console shell starts by asking /me who it is talking to, and the console's
+// session loader treats a failed /me as "not signed in". So /me answers, with
+// no authority.
 func TestIntegrationMeAnswersInASuspendedAccount(t *testing.T) {
-	v := newMonetizedAdminEnv(t)
+	v := newAdminEnv(t)
 	owner := v.session("fixture-owner", roleAdmin)
-	setBalance(t, v.db, v.sc.AccountID(), 0)
+	setStaffSuspended(t, v.db, v.sc.AccountID(), true)
 
 	rec := owner.do(http.MethodGet, "/api/v1/me", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /me with a suspended account selected: %d %s, want 200 — "+
-			"the owner cannot be shown the balance and checkout by a console that cannot identify them",
+			"a console that cannot identify the caller cannot say the account is suspended",
 			rec.Code, rec.Body.String())
 	}
 	var me meView
 	decode(t, rec, &me)
 	if me.SelectedAccountID == nil || *me.SelectedAccountID != v.sc.AccountID() {
-		t.Fatalf("/me reports the selection as %v; the console needs it to address the account it is about to pay for",
+		t.Fatalf("/me reports the selection as %v; the console needs it to name the suspended account",
 			me.SelectedAccountID)
 	}
 	if me.Subject != "fixture-owner" {
@@ -96,8 +93,8 @@ func TestIntegrationMeAnswersInASuspendedAccount(t *testing.T) {
 
 	// And it is still an error rather than an empty answer when something is
 	// genuinely wrong with the selection, so the tolerance above is narrow.
-	if rec := owner.do(http.MethodGet, "/api/v1/accounts/"+v.sc.AccountID().String()+"/projects", ""); rec.Code != http.StatusPaymentRequired {
-		t.Fatalf("a scoped route in a suspended account: %d, want 402 — /me is the exception, not the rule", rec.Code)
+	if rec := owner.do(http.MethodGet, "/api/v1/accounts/"+v.sc.AccountID().String()+"/projects", ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("a scoped route in a suspended account: %d, want 403 — /me is the exception, not the rule", rec.Code)
 	}
 }
 
@@ -108,7 +105,7 @@ func TestIntegrationMeAnswersInASuspendedAccount(t *testing.T) {
 // a session belongs to a PERSON, not to an account. It nevertheless went through
 // the mutation helper that resolves the caller's account, so it answered 409
 // no_account_selected from the picker — which since task 2.2 is where every
-// sign-in begins — and 402 from a suspended account. "My laptop was stolen" is
+// sign-in begins — and refused from a suspended account. "My laptop was stolen" is
 // exactly the moment somebody is sitting at the picker.
 func TestIntegrationSignMeOutEverywhereWorksFromThePicker(t *testing.T) {
 	v := newAdminEnv(t)
@@ -121,11 +118,11 @@ func TestIntegrationSignMeOutEverywhereWorksFromThePicker(t *testing.T) {
 	}
 
 	inSuspended := v.session("also-stolen", roleAdmin)
-	setBalance(t, v.db, v.sc.AccountID(), 0)
+	setStaffSuspended(t, v.db, v.sc.AccountID(), true)
 	rec = inSuspended.do(http.MethodDelete, "/api/v1/sessions", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("sign out everywhere from a suspended account: %d %s, want 200 — "+
-			"an unpaid balance is not a reason to keep somebody signed in", rec.Code, rec.Body.String())
+			"a suspended account is not a reason to keep somebody signed in", rec.Code, rec.Body.String())
 	}
 
 	// The entry belongs to no account, rather than being filed into whichever
@@ -201,36 +198,6 @@ func TestIntegrationConfigIsAccountScoped(t *testing.T) {
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("GET config with no account selected: %d %s, want 409 no_account_selected",
 			rec.Code, rec.Body.String())
-	}
-}
-
-// TestIntegrationCheckoutIsNotAnExistenceOracle is the one construction the
-// tenancy invariant forbids by name, and its visible consequence.
-//
-// Checkout takes its account from a path parameter — it has to, since it sits
-// outside the group where a selection would have established one (design C4,
-// C5). Reading the account and comparing the owner afterwards answered 403 for
-// an account that exists and 404 for one that does not, which is enough for
-// anybody with a session to confirm an identifier by guessing it.
-func TestIntegrationCheckoutIsNotAnExistenceOracle(t *testing.T) {
-	v := newAdminEnv(t)
-	notTheOwner := v.session("admin", roleAdmin)
-
-	real := notTheOwner.do(http.MethodPost, "/api/v1/accounts/"+v.sc.AccountID().String()+"/checkout", `{"amount":25}`)
-	imaginary := notTheOwner.do(http.MethodPost, "/api/v1/accounts/"+model.NewID().String()+"/checkout", `{"amount":25}`)
-
-	if real.Code != http.StatusNotFound || imaginary.Code != http.StatusNotFound {
-		t.Fatalf("checkout answers %d for an account that exists and %d for one that does not; "+
-			"the two must be indistinguishable", real.Code, imaginary.Code)
-	}
-
-	// And nothing was credited by the attempt.
-	acc, err := store.GetAccount(t.Context(), v.db, v.sc)
-	if err != nil {
-		t.Fatalf("read account: %v", err)
-	}
-	if acc.Credits != 25 {
-		t.Fatalf("a refused checkout moved the balance to %d", acc.Credits)
 	}
 }
 

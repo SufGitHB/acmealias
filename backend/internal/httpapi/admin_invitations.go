@@ -514,7 +514,7 @@ func (a *admin) answerInvitation(c echo.Context, accept bool) error {
 
 func (a *admin) invitationLimits() store.InvitationLimits {
 	// Read per request rather than captured once, so a reload takes effect
-	// without a restart — the same property the project quota has.
+	// without a restart.
 	return store.InvitationLimits{
 		PerAccountPerHour: a.opts.Config.InvitationsPerAccountPerHour,
 		PerAddressPerDay:  a.opts.Config.InvitationsPerAddressPerDay,

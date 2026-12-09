@@ -34,15 +34,12 @@ type ErrorBody struct {
 //
 //	inventory.ErrInvalid (== dnsname.ErrInvalid)  400
 //	store.ErrStaffInvalid                          400
-//	store.ErrAmountNotOffered                      400
-//	store.ErrAccountSuspended                      402
+//	store.ErrAccountSuspended                      403
 //	inventory.ErrConflict                          409
 //	inventory.ErrNotEmpty                          409
-//	inventory.ErrNoRoom                            409
 //	store.ErrPersonalAccountFixed                  409
 //	store.ErrSecondPersonalAccount                 409
 //	store.ErrPersonalAccountHasNoRoster            409
-//	errTeamAccountFeature                          418
 //	store.ErrRoleHeldBySystemKey                   409
 //	gorm.ErrRecordNotFound                         404
 //	*echo.HTTPError                                its own code
@@ -103,45 +100,11 @@ func (a *admin) mapError(err error, c echo.Context) (int, any) {
 		// where the difference between "keep an administrator" and "keep the
 		// owner as one" is carried; the status is only the class.
 		return http.StatusConflict, ErrorBody{Message: err.Error()}
-	case errors.Is(err, store.ErrAmountNotOffered):
-		// 400: the request named something this service does not sell. It is a
-		// malformed request rather than a refused one — there is no state in
-		// which 1000000 becomes an amount (design C8).
-		return http.StatusBadRequest, ErrorBody{Message: err.Error()}
 	case errors.Is(err, store.ErrAccountSuspended):
-		// 402 and not 403, everywhere, for the reason design C7 gives about the
-		// challenge API and which holds just as well here: nothing is wrong with
-		// the caller's authority. A 403 sends somebody to look at their
-		// permissions, or at their API key, and both are working perfectly.
-		return http.StatusPaymentRequired, ErrorBody{Message: err.Error()}
-	case errors.Is(err, inventory.ErrNoRoom):
-		// 409 and not 403 (design C13). A quota and a permission are different
-		// questions with different remedies — "there is no room, delete one or
-		// move to a team account" versus "ask whoever can grant it" — and one
-		// status for both produces a message that is wrong for whichever case
-		// it was not written for.
-		return http.StatusConflict, ErrorBody{Message: err.Error()}
-	case errors.Is(err, errTeamAccountFeature):
-		// 418, and that is not a joke (design G15). This refusal means something
-		// no existing status means, and each of the three plausible codes already
-		// carries a meaning a client acts on WRONGLY: 403 sends somebody to check
-		// permissions that are working perfectly, 402 is this service's "suspended
-		// or unfunded" and drops the console into a funding flow that cannot
-		// resolve this, and 409 is the STRUCTURAL refusal — "an account of one
-		// cannot have members" — which is exactly the justification G15 says this
-		// gate does not have and must not borrow. A status nobody else means
-		// anything by is what lets it carry this one meaning unmistakably.
-		//
-		// The cost is real and is stated rather than discovered: some proxies and
-		// client libraries treat 418 as unknown, strip the reason phrase, or
-		// collapse it into a generic error. SO THE NUMBER IS NOT WHERE THE MEANING
-		// LIVES. The sentinel carries it for Go callers, this message body carries
-		// it for everyone else, and openapi.yaml documents the response explicitly
-		// because no generator will infer a teapot. A client that sees only the
-		// number still learns the correct thing — this is not about authority and
-		// not about payment — which is more than any of the three alternatives
-		// would have told it.
-		return http.StatusTeapot, ErrorBody{Message: err.Error()}
+		// 403: the operator of this service suspended the account, and nothing
+		// the caller can do lifts it. The message says so, so that it is not
+		// read as a missing permission.
+		return http.StatusForbidden, ErrorBody{Message: err.Error()}
 	case errors.Is(err, store.ErrPersonalAccountHasNoRoster):
 		// 409: the account is the wrong SHAPE for the request, which is the same
 		// sentence as the two below and deliberately not a 403. There is nobody
@@ -153,8 +116,7 @@ func (a *admin) mapError(err error, c echo.Context) (int, any) {
 	case errors.Is(err, store.ErrPersonalAccountFixed), errors.Is(err, store.ErrSecondPersonalAccount):
 		// 409 and not 403: nobody may do this, so there is no grant to go
 		// looking for. The account is the wrong shape for what was asked
-		// (design C1, C2) — the same distinction C13 draws between a quota and
-		// a permission.
+		// (design C1, C2).
 		return http.StatusConflict, ErrorBody{Message: err.Error()}
 	case errors.Is(err, inventory.ErrConflict), errors.Is(err, inventory.ErrNotEmpty):
 		return http.StatusConflict, ErrorBody{Message: err.Error()}

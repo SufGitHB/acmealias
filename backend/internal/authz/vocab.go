@@ -23,7 +23,7 @@ const (
 	ObjectAccount = "account"
 
 	// An invitation is a credential-class object, not a configuration one: it
-	// is an offer of access to a billing entity, so it belongs with sessions
+	// is an offer of access to an account, so it belongs with sessions
 	// and keys rather than with domains and nodes.
 	ObjectInvitation = "invitation"
 
@@ -106,15 +106,10 @@ const (
 	ActionAccountCreate = "account.create"
 	ActionAccountSelect = "account.select"
 
-	// Buying credit and handing an account to somebody else. Both are
-	// credential-class (below): one is money and one is who ultimately controls
-	// the tenant, and both are questions asked by the person auditing who has
-	// power here rather than by the person auditing what the setup looks like.
-	//
-	// account.checkout is recorded with the amount and the balance either side
-	// of it, because the record that has to be right on the day money is
-	// involved is the one written while none is (design C8).
-	ActionAccountCheckout = "account.checkout"
+	// Handing an account to somebody else. Credential-class (below): it is who
+	// ultimately controls the tenant, a question asked by the person auditing
+	// who has power here rather than by the person auditing what the setup
+	// looks like.
 	ActionAccountTransfer = "account.transfer"
 
 	// The two actions a challenge key performs. They are separate so a key can
@@ -156,7 +151,7 @@ var actionClasses = map[string][]string{
 		ActionRoleCreate, ActionRoleUpdate, ActionRoleDelete,
 		ActionMemberAdd, ActionMemberRemove, ActionMemberAssignRole,
 		ActionAccountCreate, ActionAccountSelect,
-		ActionAccountCheckout, ActionAccountTransfer,
+		ActionAccountTransfer,
 		// An invitation confers access to an account, so it is a credential.
 		ActionInvitationCreate, ActionInvitationRevoke, ActionInvitationResend,
 		ActionInvitationAccept, ActionInvitationDecline, ActionInvitationExpire,

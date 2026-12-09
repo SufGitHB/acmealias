@@ -259,45 +259,10 @@ func GetAccount(ctx context.Context, db *gorm.DB, sc Scope) (*model.Account, err
 // Cross-account by construction: it runs before the account it is creating
 // exists, so there is no scope to run it in.
 //
-// credits is the account's opening balance, and it is a PARAMETER rather than a
-// zero somebody tops up afterwards because of design C8: a team account is
-// created by funding it, in one transaction, so that no team account exists that
-// has never been funded. An account created with zero is suspended from its first
-// instant, which is a state with no purpose — its owner would land on the pay
-// screen of an account they just made. Callers that genuinely want that (a
-// fixture, a test of the boundary) have to say so, which is the point of making
-// them pass the number.
-//
-// It takes the *gorm.DB the caller holds, so a checkout can pass its transaction
-// and get the account, the roles, the membership, the credit and the audit entry
-// in one commit.
-//
-// The positive-credits check is HERE and not in the database, and the asymmetry
-// with accounts_personal_has_no_balance is not an oversight. A team account at
-// zero is not an illegal row — it is the SUSPENDED state the whole of C3 and C4
-// is about, and every account reaches it eventually — so `check (kind =
-// 'personal' or credits > 0)` would forbid the state the design requires. The
-// rule is about creation only, and creation is a function rather than a
-// constraint, so this is the lowest floor there is. Both callers already refuse
-// it (POST /accounts against CheckoutAmounts, `adminctl account create` against
-// --credits); this is what a third one — a repair script, a seed, the staff
-// plane — walks into instead of quietly producing an account that is broken from
-// its first instant.
-//
-// AND IT ASKS WHETHER MONEY IS REAL, because its entire premise is that zero
-// means suspended. That is true only where a balance gates something: with
-// config.Config.Monetized off, store.Usable returns true whatever the balance,
-// so a team account at zero is an ordinary working account and refusing to
-// create one refuses the only kind an unmonetized deployment ever makes. This
-// is the guard that produced "a team account is created by funding it" on a
-// deployment that funds nothing, from the Create button on a screen that had
-// stopped mentioning money — the handler had been taught the switch and the
-// floor beneath it had not.
-func CreateAccountWithOwner(ctx context.Context, db *gorm.DB, slug, name string, userID model.ID, credits int64, monetized bool) (*model.Account, error) {
-	if monetized && credits <= 0 {
-		return nil, fmt.Errorf("%w: a team account is created by funding it, and %d leaves it suspended "+
-			"from its first instant (design C8)", ErrAmountNotOffered, credits)
-	}
+// It takes the *gorm.DB the caller holds, so a handler can pass its transaction
+// and get the account, the roles, the membership and the audit entry in one
+// commit.
+func CreateAccountWithOwner(ctx context.Context, db *gorm.DB, slug, name string, userID model.ID) (*model.Account, error) {
 	var acc model.Account
 	err := CrossAccount(ctx, db, func(tx *gorm.DB) error {
 		// A team account, always: a personal account is materialized rather than
@@ -306,7 +271,7 @@ func CreateAccountWithOwner(ctx context.Context, db *gorm.DB, slug, name string,
 		// membership names — the column records what was already true.
 		acc = model.Account{
 			Slug: slug, Name: name,
-			Kind: model.AccountKindTeam, OwnerUserID: userID, Credits: credits,
+			Kind: model.AccountKindTeam, OwnerUserID: userID,
 		}
 		if err := tx.Create(&acc).Error; err != nil {
 			return fmt.Errorf("create account: %w", err)

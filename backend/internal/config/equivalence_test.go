@@ -189,13 +189,7 @@ func envFromMap(env map[string]string) ([]string, LookupFunc) {
 // settings that existed before the layered loader still load identically, and a
 // rule that quietly excused every new field would let a REGRESSION in an old
 // one hide behind a rename.
-//
-// projects_per_personal_account was in the file schema already, loaded and
-// discarded (design C13). Task 3.5a carries it onto Config with a default of
-// five, so the legacy loader — which knows nothing about it — reads zero.
 var settingsTheLegacyLoaderNeverHad = map[string]string{
-	"ProjectsPerPersonalAccount": "added by personal-and-team-accounts task 3.5a; the frozen loader predates the field",
-
 	// account-invitations task group 4. The frozen loader predates inviting
 	// anybody, so it has no opinion about how often one may.
 	"InvitationsPerAccountPerHour": "added by account-invitations; the frozen loader predates the field",

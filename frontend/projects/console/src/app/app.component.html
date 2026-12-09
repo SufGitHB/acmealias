@@ -86,15 +86,6 @@
         <span>No role in {{ account.name }} yet, so there is nothing to see. An administrator can assign you one.</span>
       </p>
     }
-    @if (lowBalance(); as account) {
-      <!-- Before zero, not at it (task 6.10). It names the amount and the consequence, because
-           "low balance" without either is a colour rather than a warning. -->
-      <p class="kit-msg warn banner">
-        <app-icon name="wallet" />
-        <span>{{ account.name }} has {{ account.credits }} EUR left. At zero, certificates stop renewing.</span>
-        <a routerLink="/settings">Add credit</a>
-      </p>
-    }
   </div>
 
   <!--

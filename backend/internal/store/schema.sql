@@ -20,21 +20,16 @@ table account_members
   rls enabled=true forced=true
 
 table accounts
-  check accounts_credits_non_negative CHECK ((credits >= 0))
   check accounts_kind_check CHECK ((kind = ANY (ARRAY['personal'::text, 'team'::text])))
-  check accounts_personal_has_no_balance CHECK (((kind = 'team'::text) OR (credits = 0)))
   column created_at timestamp with time zone not null default now()
-  column credits bigint not null default 0
   column id uuid not null default uuidv7()
   column kind text not null
   column name text not null
   column owner_user_id uuid not null
   column slug text not null
   column staff_suspended boolean not null default false
-  constraint accounts_credits_non_negative check ()
   constraint accounts_kind_check check ()
   constraint accounts_owner_user_id_fkey foreign key (owner_user_id)
-  constraint accounts_personal_has_no_balance check ()
   constraint accounts_pkey primary key (id)
   constraint accounts_slug_key unique (slug)
   index accounts_one_personal_per_owner CREATE UNIQUE INDEX accounts_one_personal_per_owner ON accounts USING btree (owner_user_id) WHERE (kind = 'personal'::text)

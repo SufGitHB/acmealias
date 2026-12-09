@@ -76,11 +76,11 @@ func (a *admin) scope(c echo.Context) (store.Scope, error) {
 // P19's stated trade: re-checking per request would be stricter and would put a
 // membership query on every read.
 //
-// The FUNDING check is not that trade and is made here, on every request (task
+// The SUSPENSION check is not that trade and is made here, on every request (task
 // 4.3, design C7). Two reasons it does not follow membership into selectAccount.
-// It has to take effect without a new session — an account that runs out mid
-// session must stop, and one that is paid for must resume, neither waiting for
-// somebody to re-select (spec: "the account becomes usable without a new
+// It has to take effect without a new session — an account suspended mid
+// session must stop, and one whose suspension is lifted must resume, neither
+// waiting for somebody to re-select (spec: "the account becomes usable without a new
 // session"). And this is the one place the account is established for every
 // account-scoped route, so a route added tomorrow is gated by existing, which is
 // the same property that made the check worth putting in scope() and not in a
@@ -94,17 +94,12 @@ func (a *admin) scopeFor(c echo.Context, accountID model.ID) (store.Scope, error
 	if err != nil {
 		return store.Scope{}, err
 	}
-	if !store.Usable(acc, a.opts.Config.Monetized) {
+	if !store.Usable(acc) {
 		// The Scope is NOT returned. A caller that got one and a refusal could
 		// use the first and ignore the second; returning the zero value means a
 		// handler that mishandles the error reads nothing rather than reading a
 		// suspended account's inventory.
-		//
-		// Checkout is deliberately not among the routes that reach this: it
-		// hangs off /accounts/:accountId directly rather than inside the scoped
-		// group, because the owner of a suspended account has to be able to pay
-		// for it and this is exactly what would refuse them (design C4, C5).
-		return store.Scope{}, fmt.Errorf("%w: %s", store.ErrAccountSuspended, store.SuspensionReason(acc, a.opts.Config.Monetized))
+		return store.Scope{}, fmt.Errorf("%w: %s", store.ErrAccountSuspended, store.SuspensionReason(acc))
 	}
 	return sc, nil
 }
@@ -122,12 +117,6 @@ func (a *admin) scopeFor(c echo.Context, accountID model.ID) (store.Scope, error
 // good practice in an account of one, and the subset rule of P10 applies to it
 // regardless of kind (design C9, task 3.4). Anyone adding a route here should
 // ask whether it is about PEOPLE or about CREDENTIALS; only the first belongs.
-//
-// The sibling for everything else is requireTeamAccountFeature in
-// admin_certificate.go, which refuses what a personal account is not SOLD rather
-// than what it cannot have, answers 418 rather than 409, and says so in its
-// message. Choosing between the two is the question above and nothing else: a
-// roster that cannot exist, or a feature that is withheld (design G15).
 func (a *admin) requireTeamAccount(c echo.Context, sc store.Scope, what string) error {
 	acc, err := store.GetAccount(c.Request().Context(), a.opts.DB, sc)
 	if err != nil {
@@ -140,7 +129,7 @@ func (a *admin) requireTeamAccount(c echo.Context, sc store.Scope, what string) 
 }
 
 // requireOwner gates what belongs to the person the account answers to rather
-// than to a role in it: paying for it, and handing it over.
+// than to a role in it: handing it over.
 //
 // Ownership is not a grant and not the unrestricted flag, and conflating them
 // would be wrong in both directions. An unrestricted member can administer

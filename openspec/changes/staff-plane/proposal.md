@@ -26,13 +26,12 @@ time-boxed, scoped, reviewed or shown to the customer whose data it touched.
 `Scope` value that has no constructor from a caller-supplied identifier. That is the point of it:
 there is no syntax, anywhere in the permission language, that names an object of another account.
 
-But six ordinary jobs require exactly that:
+But five ordinary jobs require exactly that:
 
 | Job | What it needs | Why a tenant permission cannot express it |
 | --- | --- | --- |
 | **Support** — "my CNAME isn't working" | Read a customer's inventory, plan and verification state | The person reading is not a member and must not become one |
 | **Enforcement** — abuse, suspension | Suspend an account, disable a key, remove a domain | Writes into a tenant *against* the tenant's wishes |
-| **Billing operations** | Grant credits, adjust balances, resolve disputes | Concerns the account, not anything inside it |
 | **Lifecycle** | Create an account for a sales-led customer, erase one on request | Acts on the account itself |
 | **Platform** | The served zone and the alias label namespace | Not tenant data at all — it has no owning account |
 | **Recovery** | Reassign account ownership | Deliberately breaks an invariant the tenant plane enforces |
@@ -48,10 +47,9 @@ tenant plane enforces*. That is not a flaw in either design. It is why the const
 
 ### Why now
 
-`health-checks` and `metering-and-credits` each introduce objects
-with no owning account — the served zone, the price book — and each introduces an
-operational job that is nobody's tenant permission: suspend an account, grant a
-credit. Without this plane those land as ad-hoc environment variables and CLI subcommands, which is
+`health-checks` introduces an object with no owning account — the served zone —
+and suspension is an operational job that is nobody's tenant permission. Without
+this plane those land as ad-hoc environment variables and CLI subcommands, which is
 how "possession of the connection string" became the authorization model the first time.
 
 ## What Changes
@@ -85,10 +83,9 @@ give way to:
 ```
 support.access.open          open a time-boxed access grant into one account
 account.suspend              suspend or restore an account
-account.credit.grant         adjust an account's credit balance
 account.ownership.reassign   the recovery escape hatch
 account.lifecycle            create, erase, export an account
-platform.admin               the served zone, the price book
+platform.admin               the served zone
 staff.audit.read             read the staff activity trail
 ```
 
@@ -192,14 +189,13 @@ in that tenant's trail too, attributed the same way as any other staff action.
 > only add a domain they already control, because the delegation they must publish is the proof. That
 > scenario is gone with `dns-records`.
 >
-> What replaced it is three cheap controls that compose — five projects on a personal account,
-> per-domain billing on a team account, and `domain-activation`, which keeps a domain offline until
-> its delegation has been seen. Together they make the *volume* abuse manageable without anybody
-> being awake.
+> What replaced it is two cheap controls that compose — the delegation a customer must publish to
+> prove they control a domain, and `domain-activation`, which keeps a domain offline until that
+> delegation has been seen. Together they make the *volume* abuse manageable without anybody being
+> awake.
 >
 > The button is still needed, for a narrower and slower case: a customer who is doing something we
-> will not be party to, and whom the three controls happily serve because they are paying and their
-> delegations are real. That is a decision somebody makes, not an alarm somebody answers.
+> will not be party to, and whom both controls happily serve because their delegations are real. That is a decision somebody makes, not an alarm somebody answers.
 
 Sooner or later somebody uses the service for something we will not continue to serve, and what is
 needed is a single action that stops the account. Not an investigation, not a session inside the
@@ -215,15 +211,15 @@ nothing inside the account.
 **One press reaches everything**, because a stop that leaves a way to continue is not a stop — and it
 is now much cheaper to build than when this was written, because the mechanism already exists.
 `personal-and-team-accounts` C4 puts a usability check on the challenge path immediately after the
-alias is resolved and before anything is published, and C6 reserves staff suspension as state separate
-from the credit balance, which paying cannot lift. So suspension marks one flag and the existing
+alias is resolved and before anything is published, and staff suspension (`accounts.staff_suspended`)
+is the only thing that check refuses on. So suspension marks one flag and the existing
 chokepoint does the rest: every publish for every domain of that account is refused at the same
 place, in the same way, with no fleet to co-ordinate.
 
-The refusal must be its own answer. The challenge path already distinguishes an unfunded account
-(`402`, paying fixes it) from a domain that was never activated (`409`, publish the delegation); a
-staff suspension is `403`, because nothing the customer can do fixes it and a `402` would invite an
-abuser to buy their way back in.
+The refusal must be its own answer. A staff suspension is `403`, because nothing a member of the
+account can do lifts it; the response says the account has been suspended by the operator of this
+service, so it is not mistaken for a bad API key or for a domain that was never activated (`409`,
+publish the delegation).
 
 It also blocks the identities behind that account, so the same people cannot register again in the
 next minute. Because it overrides rather than rewrites, lifting it puts everything back exactly as it
@@ -231,9 +227,9 @@ was.
 
 **Blocking the people is deliberate, and it has a victim worth naming.** Belonging to two accounts is
 ordinary: invitations exist precisely to create that. So the person you are blocking may also be an
-operator at a legitimate, paying customer — and if they happen to be that customer's only owner, that
-account now has nobody who can sign in, add a member, or buy credits, while it keeps accruing charges.
-A paying customer, taken offline by somebody else's misuse, silently.
+operator at a legitimate account — and if they happen to be that account's only owner, it now has
+nobody who can sign in, add a member, or hand ownership on. A legitimate customer, taken offline by
+somebody else's misuse, silently.
 
 The answer is not to soften the block, because an abuser with a foothold in a legitimate account would
 keep it. The answer is that **the button tells you what else it is about to break** before you press
@@ -274,7 +270,7 @@ when an invitation is **accepted**, not when it is sent, so a legitimate adminis
 blocked address is told plainly instead of watching an invitation vanish. And **adding an entry is not
 retroactive**: it refuses new registrations and new zones, while existing accounts and zones that
 match are flagged for review rather than cut off. Adding a top-level domain to the list at 14:00 must
-not take three paying customers off the internet at 14:01 as a side effect of an edit.
+not take three legitimate customers off the internet at 14:01 as a side effect of an edit.
 
 What this costs is worth stating rather than glossing: **suffix and top-level-domain entries will turn
 away legitimate customers.** A perfectly ordinary company hosting a site under a blocked top-level
@@ -294,15 +290,15 @@ instead of a surprise.
   Attractive for privacy, useless in the two cases that matter most (a customer locked out, and an
   abuse investigation where consent will not be given).
 - **Deleting a suspended account's data.** Suspension stops serving; it does not delete. What
-  happens after a long terminal period is one question shared with `metering-and-credits` and should
-  be answered once, for both.
+  happens after a long terminal period is a separate question, to be answered once for every reason
+  an account can end.
 
 ### What we considered and rejected
 
 **An instance level above the account, staff grants anchored there.** Add a root to the containment
 hierarchy so `[account, *, support.read]` anchored at the instance inherits into every account. One
 evaluator, one audit vocabulary, and it would give the genuinely unowned state — the served zone, the
-alias label namespace, the price book — somewhere to live. Rejected because it
+alias label namespace — somewhere to live. Rejected because it
 makes cross-tenant reach a *writable value*: one grant row, one wildcard, one bug in the inheritance
 walk away. `tenancy-and-permissions` argues that over-permission inside a tenant is a mistake while
 cross-tenant is a breach, and that the two should not be reachable through the same mechanism. An
@@ -331,7 +327,7 @@ somebody reaches for the emergency path.
 
 - `staff-authorization`: the staff plane — staff identity from our own identity provider, flat named
   permissions mapped from group claims, an evaluator with no object scoping, and the operations that
-  have no tenant equivalent: suspension, credit adjustment, account lifecycle, ownership recovery and
+  have no tenant equivalent: suspension, account lifecycle, ownership recovery and
   platform administration.
 - `support-access`: time-boxed, reason-required access grants into one account; `ScopeForStaffAccess`
   as the sole bridge between the two planes; per-request re-evaluation; and the recording of staff
@@ -356,7 +352,7 @@ somebody reaches for the emergency path.
   gains presented-identity columns and a tenant-visibility flag.
 - **`internal/adminctl`.** Documentation narrows it to bootstrap and emergency; entries it writes that
   touch tenant inventory become tenant-visible.
-- **New routes.** A staff surface for opening and closing access, suspension, credits, lifecycle and
+- **New routes.** A staff surface for opening and closing access, suspension, lifecycle and
   platform administration — served on the existing management listener, gated by the staff plane.
 - **Nothing on the DNS or challenge path.** `internal/dnsserver`, `internal/zoneview` and the challenge
   API are untouched.

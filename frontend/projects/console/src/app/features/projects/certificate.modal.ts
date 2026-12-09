@@ -1,6 +1,6 @@
 import { DatePipe } from '@angular/common';
 import { Component, OnInit, inject, signal, ChangeDetectionStrategy } from '@angular/core';
-import { AddressObservation, ApiService, CertificateState, DIALOG_DATA, DialogRef, Dialogs, Domain, Tooltip, apiErrorMessage } from '@acme/shared';
+import { AddressObservation, ApiService, CertificateState, DIALOG_DATA, DialogRef, Dialogs, Domain, Tooltip } from '@acme/shared';
 import { toneOf } from '@acme/shared';
 import { certificateChip } from './domain-status';
 
@@ -137,31 +137,11 @@ export class CertificateModalComponent implements OnInit {
   readonly history = signal<AddressObservation[] | null>(null);
   readonly historyProblem = signal<string | null>(null);
 
-  /**
-   * The history, and the two ways it can fail to arrive.
-   *
-   * A PERSONAL ACCOUNT IS REFUSED BY THE SERVICE, not by this dialog hiding a section it received
-   * (G15) — and the refusal's own message is what is rendered, so there is no second copy of the
-   * sentence here to go stale.
-   *
-   * IT KEYS ON THE MESSAGE AND NEVER ON THE STATUS. The status is 418, chosen because nothing
-   * else in anybody's client library means anything by it — but for that same reason some proxies
-   * and libraries treat it as unknown, strip the reason phrase, or collapse it into a generic
-   * error. A console branching on `status === 418` is a console that shows the wrong thing the
-   * first time this runs behind something that rewrites it. Anything we do not recognise is
-   * reported as a load that failed, which is what it is.
-   */
+  /** The history, on every account; a failure is reported as a load that failed. */
   ngOnInit(): void {
     this.api.get<AddressObservation[]>(`/domains/${this.data.domain.id}/certificate/history`).subscribe({
       next: (rows) => this.history.set(rows ?? []),
-      error: (err) => {
-        const msg = apiErrorMessage(err);
-        this.historyProblem.set(
-          msg.includes('part of a team account')
-            ? msg
-            : 'The history could not be loaded.',
-        );
-      },
+      error: () => this.historyProblem.set('The history could not be loaded.'),
     });
   }
 

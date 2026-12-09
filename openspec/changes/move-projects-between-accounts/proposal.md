@@ -1,29 +1,20 @@
 ## Why
 
-### The console now promises this, in the future tense
+### Somebody who starts alone and later forms a team cannot bring their work along
 
-`upgrade.component.ts` — the screen somebody reads immediately before spending money — says:
+People start in their personal account, because it is the one they already have. Some of them later
+want to work with other people, and add a team account for that — the console's
+`new-team-account.component.ts`, at `/accounts/new`. The question they hesitate on at that screen is:
+*if I started in my personal account, is that work stranded?* The honest answer today is "yes, unless
+you recreate it", and this change is what turns it into "no".
 
-> Projects are not permanently tied to the account they were made in either — moving them between
-> accounts is not built yet, and when it is, nothing you create now will be stranded.
-
-That sentence is there because it answers the question people actually hesitate on before buying: *if
-I start in my personal account, is that work stranded?* The honest answer today is "no in principle,
-not yet in practice", and this change is what turns it into "no".
-
-**Until it exists, that screen carries a promise with a date attached to nothing.** That is the
-reason to write the change now rather than when somebody asks for it.
-
-### And the five-project quota makes it inevitable
-
-A personal account holds five projects. Somebody who reaches that limit has exactly the profile of a
-customer about to pay — and what they will want is for the work they already did to come with them.
-Making them recreate it is asking them to do an hour of manual work as the first act of becoming a
-paying customer, which is the worst possible moment to ask for anything.
+Making them recreate it is asking them to do an hour of manual work — every node, every domain, and
+a fresh `CNAME` for every alias — as the first act of working together, which is the worst possible
+moment to ask for anything.
 
 `personal-and-team-accounts` recorded this as out of scope with the note that it "can be done purely
-outside the platform via api". That was true and it is not a feature: it means the answer to a paying
-customer is a script.
+outside the platform via api". That was true and it is not a feature: it means the answer to that
+person is a script.
 
 ## What Changes
 

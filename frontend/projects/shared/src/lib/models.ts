@@ -472,8 +472,8 @@ export const NOT_PERMITTED = 'Your permissions do not allow this.';
  * exists to be given.
  *
  * The navigation is where a missing capability is normally expressed at all
- * (C11): a screen a personal account does not have is not listed, and `Upgrade`
- * carries the whole message once. This string is for the places a control is
+ * (C11): a screen a personal account does not have is not listed, and the one
+ * "Team accounts" entry carries the whole message once. This string is for the places a control is
  * reached anyway — a deep link, or a control on a screen both kinds share.
  */
 export const NOT_IN_PERSONAL_ACCOUNT =
@@ -487,8 +487,8 @@ export type AccountKind = 'personal' | 'team';
  * `accountView` in `backend/internal/httpapi/admin_accounts.go`.
  *
  * It lives here rather than beside the console's switcher because the staff
- * plane describes the same object: kind, owner and balance are what an account
- * IS now, not what the customer console happens to render.
+ * plane describes the same object: kind, owner and suspension are what an
+ * account IS, not what the customer console happens to render.
  */
 export interface Account {
   id: string;
@@ -498,27 +498,22 @@ export interface Account {
   /** Which one this session is acting in, so the switcher needs no second request. */
   selected: boolean;
   kind: AccountKind;
-  /** Whether the reader is the person this account answers to — the only person who may pay. */
+  /** Whether the reader is the person this account answers to — the only person who may transfer it. */
   owner: boolean;
   /**
    * How much is IN the account, from the listing only.
    *
-   * OPTIONAL because the service sends them only when it counted. Creating an account and
-   * completing a checkout return the same shape without them, and a zero there would report an
+   * OPTIONAL because the service sends them only when it counted. Creating an account
+   * returns the same shape without them, and a zero there would report an
    * empty account to somebody who has forty projects — so absent means "not asked for" and never
    * "none".
    */
   projectCount?: number;
   nodeCount?: number;
   domainCount?: number;
-  /** Always zero for a personal account; being free is what it is (design C3). */
-  credits: number;
-  /** The negation of the service's one usable() predicate (C3, C6), not a second reading of it. */
+  /** The negation of the service's one usable() predicate (C6), not a second reading of it. */
   suspended: boolean;
-  /**
-   * Which suspension, in a sentence: only one of the two is lifted by paying
-   * (design C6). Empty when the account is usable.
-   */
+  /** Why it is suspended, in a sentence. Empty when the account is usable. */
   suspendedReason?: string;
 }
 
@@ -558,32 +553,3 @@ export function accountLabel(a: Pick<Account, 'kind' | 'name'>): string {
 export function accountIcon(a: Pick<Account, 'kind'>): string {
   return a.kind === 'personal' ? 'user' : 'team';
 }
-
-/**
- * Where the marketing site lives.
- *
- * ONE PLACE, because it is a hostname the console has no way to know. The service knows it — it is
- * `post_logout_redirect_url` in the deployment's configuration, which is where sign-out sends
- * somebody — but the console is never told, and inventing a second source for it would mean two
- * things to change on the day the domain does.
- *
- * So it is a constant carrying a DEVELOPMENT hostname, and that is a debt with a name rather than a
- * string somebody finds in a component. Before this ships anywhere real it has to come from the
- * service, alongside the value sign-out already uses.
- */
-export const MARKETING_SITE = 'http://www.localhost';
-
-/**
- * The balance below which the console warns (task 6.10, design C4).
- *
- * The refusal at zero is soft — renewals stop and the certificate on the wire
- * keeps working for weeks — so the warning is what actually protects a customer,
- * and it has to arrive before the balance is gone rather than with it.
- *
- * It is the smallest amount a checkout offers, deliberately: "less than one
- * top-up left" is a threshold a person can act on, and it needs no second number
- * to be agreed anywhere. A real threshold belongs with the ledger that spends
- * the balance (`metering-and-credits`), which can say how long the remainder
- * lasts; until something spends credit, nothing here can.
- */
-export const LOW_BALANCE = 25;

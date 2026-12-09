@@ -26,10 +26,8 @@ import { accountIconName, filterAccounts } from './account-view';
  * name is derived from its owner's address, so rendering it here puts the signed-in person's
  * identity next to the user menu that already says it. "Personal" is also what the person calls it.
  *
- * A SUSPENDED account is listed and marked, never omitted (task 6.1b): its owner is the only
- * person who can restore it, and the switcher is one way they reach it. Selecting one as a member
- * is refused by the service with a reason that says suspended rather than forbidden, and that
- * sentence is shown in the menu verbatim (task 6.7).
+ * A SUSPENDED account is listed, marked and disabled, never omitted (task 6.1b): the service
+ * refuses to select it for anybody, and an account that vanished would look like a bug.
  */
 @Component({
   selector: 'app-account-switcher',
@@ -81,6 +79,7 @@ import { accountIconName, filterAccounts } from './account-view';
           type="button"
           role="menuitem"
           [attr.aria-checked]="a.id === current()?.id"
+          [disabled]="a.suspended"
           (click)="choose(a.id)"
         >
           <app-icon [name]="icon(a)" />
@@ -238,8 +237,8 @@ export class AccountSwitcherComponent {
       // switching while already standing on it.
       await this.router.navigateByUrl('/projects');
     } catch (err) {
-      // A refused switch — a suspended account picked by somebody who is not its owner — leaves
-      // the session where it was, and says why in the service's own words, in the menu it was
+      // A refused switch — a membership revoked, an account suspended since the list loaded —
+      // leaves the session where it was, and says why in the service's own words, in the menu it was
       // picked from (reopened: choosing an item closed it).
       this.error.set(apiErrorMessage(err));
       this.menu().open.set(true);

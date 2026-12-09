@@ -78,14 +78,12 @@ var crossAccountReaders = map[string]string{
 	"CreateAccountWithOwner":  "runs before the account it creates exists",
 	"IsMember":                "answers may-this-person-act-here, which is the question a scope would beg",
 	"EnsurePersonalAccount":   "materializes the account a scope would have to name; it runs at sign-in, before one exists",
-	"Credit":                  "reachable in an account no scope-taking route will serve — its owner has to be able to pay for it (design C4)",
 	"AccountForSelection":     "reads the account a scope is about to be BUILT from; it is the producer, so it cannot take one",
 	"DueDelegations":          "the activation worker runs on a ticker with no session, and a delegation is due or not regardless of whose it is",
 	"RecordDelegationSeen":    recordDelegationWhy,
 	"RecordDelegationMissing": recordDelegationWhy,
 	"DueObservations":         "the observation worker runs on a ticker with no session, and a domain is due a handshake or not regardless of whose it is",
 	"RecordObservation":       "the same worker, appending the row it was just handed; the composite foreign keys are what confine it — an observation naming a domain of one account while claiming another references rows that do not exist",
-	"AccountOwnedBy":          "checkout's producer: it asks 'the account with this id that this person owns' before any scope exists, and answers not-found for every other case so the route is not an existence oracle",
 
 	// The four invitation functions, and they are all here for one reason: an
 	// invitee is NOT A MEMBER of the account they are joining. That is the
@@ -471,9 +469,9 @@ func TestIntegrationPublishIntoAnotherAccountsAliasIsRefused(t *testing.T) {
 // the policies down for the rest of the OUTER transaction: every statement
 // after it, in a transaction the caller believed was confined.
 //
-// This change was the first to nest one (transferAccount and checkout both do,
-// through store.TransferOwnership and store.Credit). Nothing leaked, because
-// both carry their own account_id predicates — which is exactly the reassurance
+// This change was the first to nest one (transferAccount does, through
+// store.TransferOwnership). Nothing leaked, because it carries its own
+// account_id predicates — which is exactly the reassurance
 // that stops being true the day somebody adds a statement that does not.
 func TestIntegrationCrossAccountDoesNotOutliveItsNesting(t *testing.T) {
 	db, mine, theirs, _, _ := twoAccounts(t)

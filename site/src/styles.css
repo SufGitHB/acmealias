@@ -485,13 +485,13 @@ h1 {
    page rather than arriving with its own spacing. */
 .proof,
 .scope,
-.pricing {
+.join {
   padding-block: 3rem;
 }
 
 .proof h2,
 .scope h2,
-.pricing h2 {
+.join h2 {
   margin: 0 0 0.5rem;
   font-size: 1.35rem;
   letter-spacing: -0.01em;
@@ -944,160 +944,15 @@ h1 {
   font-size: 0.95rem;
 }
 
-/* ── The comparison ───────────────────────────────────────────────────────── */
-.table-scroll {
-  overflow-x: auto;
-  /* AND A DEFINITE MAXIMUM, which is the half that actually holds. `overflow-x`
-   * makes the table scroll INSIDE this box; it does not stop the box itself from
-   * being sized by what it contains, so the 34rem minimum below still reached the
-   * page and made every section 592px wide on a 380px phone. Measured before and
-   * after: scrollWidth 592 → the viewport, at every width. */
-  max-inline-size: 100%;
-  /* AND the containment that makes the maximum bite. A scroll container is still
-   * SIZED by its contents unless it is told not to be, and `max-inline-size:100%`
-   * resolves against a parent that has itself already been widened by the same
-   * contents — so the two rules together do nothing on their own. `contain:
-   * inline-size` is what severs that: the box's inline size is computed as if it
-   * were empty, the table lays out inside it at its 34rem minimum, and the
-   * scrollbar appears. Measured at 500px: 592 → 500. */
-  contain: inline-size;
-  /* Same grid-item trap as `.steps > li`: the table below sets a 34rem minimum
-   * so its two columns stay readable, and without this the scroller inherits
-   * that as its own minimum and hands it to the page. With it, the table keeps
-   * its minimum and SCROLLS, which is what the wrapper is for. */
-  min-inline-size: 0;
-}
-
-.compare {
-  inline-size: 100%;
-  border-collapse: collapse;
-  /* The two columns are equal so neither reads as the recommended one. A wider
-     Team column would be an argument made in layout rather than in words. */
-  table-layout: fixed;
-  min-inline-size: 34rem;
-}
-
-.compare th,
-.compare td {
-  text-align: start;
-  padding: 0.85rem 1rem;
-  border-block-end: 1px solid var(--line);
-  vertical-align: top;
-}
-
-/* Placed AFTER the rules above and not in the media block near the top of this
- * file, which is where it was first written and where it did nothing: same
- * specificity, and the base `min-inline-size` below is declared later in the
- * source, so it won. A media query is not a specificity boost. */
-@media (max-width: 34rem) {
-  /* THE COMPARISON STAYS A COMPARISON. The obvious mobile treatment is to stack
-     the table into one card per row — and it destroys the only thing this
-     section does, which is let somebody see both columns at once and notice
-     that the technical rows are identical. A stacked table answers "what does
-     Team have" one row at a time; nobody reads eighteen cells and holds them in
-     their head. So the columns stay side by side and the TABLE gives way
-     instead: no floor, tighter cells, smaller type.
-
-     The 34rem floor is what keeps the columns readable on a desktop where there
-     is room for it. Below this breakpoint there is no room, and a floor that
-     produces a sideways scroll is worse than columns that are merely narrow —
-     the scroll hides the Team column completely, which is the one somebody is
-     reading the table to find out about. */
-  .compare {
-    min-inline-size: 0;
-    font-size: 0.9rem;
-  }
-
-  .compare th,
-  .compare td {
-    padding: 0.6rem 0.4rem;
-  }
-
-  /* The price row's small print is the one thing that genuinely does not fit:
-     two full sentences under a two-column price, in a column a third of a phone
-     wide. It keeps its own line rather than its own column-width. */
-  .compare .sub {
-    font-size: 0.78rem;
-    line-height: 1.35;
-  }
-}
-
-.compare thead th {
-  font-size: 1.05rem;
-  letter-spacing: -0.01em;
-  border-block-end-color: var(--accent);
-}
-
-/* The row labels are the question each row answers, so they are set like the body
-   they sit beside rather than bolded into a second heading level. */
-.compare tbody th {
-  font-weight: 400;
-  color: var(--ink-dim);
-  inline-size: 34%;
-}
-
-.compare tbody tr:last-child th,
-.compare tbody tr:last-child td {
-  border-block-end: 0;
-}
-
-.row-price td strong {
-  font-size: 1.25rem;
-  color: var(--accent);
-}
-
-/* Under the number, not beside it: a cap and an expiry are conditions on a price,
-   and a condition set at the same size as the price is a price with an asterisk. */
-.sub {
-  display: block;
-  margin-block-start: 0.25rem;
-  font-size: 0.85rem;
-  color: var(--ink-dim);
-}
-
-/* A dash rather than a cross. Every empty cell here is about OTHER PEOPLE, and a
-   cross reads as a failed test — as though the personal account had been measured
-   against the team one and come up short, when a person working alone is missing
-   nothing they would use. */
-.compare .no {
-  color: var(--ink-dim);
-}
-
 /* ── Sign up ──────────────────────────────────────────────────────────────
-   Text on the left, the button opposite it on the right. Under the comparison,
-   because the table is where "which of these am I" gets answered and the answer
-   to both columns is the same button — a call to action three sections later
-   would be asking somebody to remember a decision they already made.
-
-   'space-between' with the button last puts it at the right edge without a
-   margin auto on either element, so removing the text would not strand it. */
+   One button, alone on its line and right-aligned. */
 .signup {
   margin-block-start: 2rem;
   display: flex;
   align-items: center;
-  /* flex-end, not space-between: the text that used to sit opposite the button went
-     with the prices, and space-between on a single child is just flex-start. Restoring
-     the parked pricing block (site/disabled/pricing.html) means putting this back. */
   justify-content: flex-end;
   gap: 2rem;
   flex-wrap: wrap;
-}
-
-.signup-text {
-  /* Two short paragraphs at reading width. Tighter than the page's default
-     leading, because these are conditions on the button beside them rather than
-     prose somebody settles into. */
-  display: grid;
-  gap: 0.6rem;
-  max-inline-size: 58ch;
-  flex: 1 1 24rem;
-}
-
-.signup-text p {
-  margin: 0;
-  color: var(--ink-dim);
-  font-size: 0.95rem;
-  line-height: 1.5;
 }
 
 /* Never squeezed. On a narrow window the flex-wrap drops it to its own line at
@@ -1106,9 +961,7 @@ h1 {
   flex: 0 0 auto;
 }
 
-/* Visually gone, still announced. The comparison's caption and the dashes'
-   meaning are both things a screen reader needs and a sighted reader gets from
-   the layout. */
+/* Visually gone, still announced. */
 .sr-only {
   position: absolute;
   inline-size: 1px;

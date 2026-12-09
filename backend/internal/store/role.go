@@ -35,10 +35,10 @@ var ErrLastUnrestrictedMember = errors.New("store: an account must keep at least
 //
 // The rule is "the owner is always a member of the unrestricted role", and it is
 // here because the guard above does not imply it: that one keeps A member, not
-// THE owner. Without this, a team could remove the person whose card is charged
-// from the role that administers the account — they would keep paying, and lose
-// the ability to invite anybody, assign a role, or read the roster of the
-// account they are billed for, while the people who removed them carried on.
+// THE owner. Without this, a team could remove the person the account answers to
+// from the role that administers it — they would stay its owner, and lose the
+// ability to invite anybody, assign a role, or read the roster of the account
+// they own, while the people who removed them carried on.
 //
 // It has a price, and the price was accepted deliberately: an owner cannot leave
 // their own account, not even at their own request. The only way out is to
@@ -295,9 +295,8 @@ func AddMemberWithoutRole(ctx context.Context, db *gorm.DB, sc Scope, userID mod
 // Three refusals survive that relaxation, and the first two are the ones the old
 // null check was accidentally providing:
 //
-//   - THE OWNER KEEPS THE UNRESTRICTED ROLE. Moving the person the account is
-//     billed to out of it would leave them unable to administer what they pay
-//     for, which is the same rule RemoveMember enforces and for the same reason.
+//   - THE OWNER KEEPS THE UNRESTRICTED ROLE. Moving the account's owner out of it
+//     would leave them unable to administer what they own, which is the same rule RemoveMember enforces and for the same reason.
 //   - THE LAST ADMINISTRATOR STAYS ONE. Read with SELECT ... FOR UPDATE inside
 //     this transaction, exactly as RemoveMember does: without the lock two
 //     concurrent changes each see two administrators, each concludes one will
@@ -379,7 +378,7 @@ func guardLeavingUnrestricted(ctx context.Context, tx *gorm.DB, sc Scope, member
 		return err
 	}
 	if acc.OwnerUserID == member.UserID {
-		return fmt.Errorf("%w: %s is billed for %q and must be able to administer it; "+
+		return fmt.Errorf("%w: %s owns %q and must be able to administer it; "+
 			"transfer the account first", ErrOwnerMustBeUnrestricted, member.UserID, acc.Slug)
 	}
 	remaining, err := CountUnrestrictedMembers(ctx, tx, sc, true)
@@ -432,7 +431,7 @@ func RemoveMember(ctx context.Context, db *gorm.DB, sc Scope, userID model.ID, r
 				return err
 			}
 			if acc.OwnerUserID == userID {
-				return fmt.Errorf("%w: %s is billed for %q and must be able to administer it; "+
+				return fmt.Errorf("%w: %s owns %q and must be able to administer it; "+
 					"transfer the account first", ErrOwnerMustBeUnrestricted, userID, acc.Slug)
 			}
 			remaining, err := CountUnrestrictedMembers(ctx, tx, sc, true)

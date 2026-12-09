@@ -1,31 +1,28 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { DatePipe } from '@angular/common';
-import { Account, ApiService, Dialogs, Icon, LOW_BALANCE, PageHeaderComponent, SessionService, Tooltip } from '@acme/shared';
+import { ApiService, Icon, PageHeaderComponent } from '@acme/shared';
 import { Member } from '../roles/roles.models';
 import { AccountsService } from '../accounts/accounts.service';
-import { openCheckout } from '../accounts/checkout.modal';
 import { RolesComponent } from '../roles/roles.component';
 import { SystemKeysPanelComponent } from '../apikeys/system-keys-panel.component';
 
 /**
  * Settings: what administers the ACCOUNT, as opposed to the inventory it holds (task 6.5).
  *
- * Three things live here — the account itself, its balance, and who is in it with which role —
- * and they are together because they answer one question that Projects does not: what is this
+ * Two things live here — the account itself, and who is in it with which role — and they are
+ * together because they answer one question that Projects does not: what is this
  * account and who runs it. The roles and members screen used to be a top-level entry beside
  * Projects; it is a section here now (task 6.5a), which is why it renders no heading of its own.
  *
- * TEAM ACCOUNTS ONLY, and the guard on the route is what makes that true rather than an `@if`
- * here. A personal account has no members and no roles because there is nobody to give one to
- * (design C9), and the service refuses the roster routes there with a 409 saying so — this
- * screen would render two errors and a balance of zero. `Upgrade` carries that message once, in
- * the navigation, instead (C11).
+ * A personal account gets the Account tab only: it has no members and no roles because there is
+ * nobody to give one to (design C9), and the service refuses the roster routes there with a 409
+ * saying so.
  */
 @Component({
   selector: 'app-settings',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DatePipe, RouterLink, Icon, Tooltip, PageHeaderComponent, RolesComponent, SystemKeysPanelComponent],
+  imports: [DatePipe, RouterLink, Icon, PageHeaderComponent, RolesComponent, SystemKeysPanelComponent],
   template: `
     @if (account(); as a) {
       <app-page-header title="Settings" [subtitle]="a.name" [tabs]="tabs().length > 1">
@@ -57,12 +54,6 @@ import { SystemKeysPanelComponent } from '../apikeys/system-keys-panel.component
           </dl>
         </div>
 
-        <!--
-          THE WHOLE CREDITS PANEL IS BEHIND THE SWITCH. Not the balance alone: a heading with a
-          number and no way to change it is worse than no panel, and the low-balance warning below
-          it describes a refusal that an unmonetized deployment never issues (store.Usable returns
-          true whatever the balance). The panel returns intact the day the switch flips.
-        -->
         @if (a.kind === 'personal') {
           <!-- What a team account adds, said once, here (redesign-ui-idp-kit: "A personal account's
                settings say what a team account adds"). Collaboration, not a step up. -->
@@ -71,36 +62,6 @@ import { SystemKeysPanelComponent } from '../apikeys/system-keys-panel.component
             <p class="kit-hint">A team account holds people, each in a role you define. It is separate; this one stays as it is.</p>
             <a class="button" routerLink="/accounts/new"><app-icon name="team" /> Add a team account</a>
           </div>
-        }
-        @if (monetized()) {
-        <div class="kit-card">
-          <h2>Credits</h2>
-          <p class="balance">
-            <strong>{{ a.credits }}</strong> EUR
-          </p>
-          @if (low()) {
-            <!--
-              Warned before zero, not at it (task 6.10, design C4). The refusal when the balance
-              runs out is soft — renewals stop and certificates already on the wire keep working
-              for weeks — so the warning is the part that actually protects the customer.
-            -->
-            <p class="kit-msg warn">
-              Below {{ LOW_BALANCE }} EUR. At zero this account stops and certificates stop renewing.
-            </p>
-          }
-          <!--
-            Disabled with a reason rather than hidden, and the reason is NOT "your permissions"
-            (design C11): only the owner may pay, and that is a fact about the account rather than
-            a grant anybody in it could be given.
-          -->
-          <!-- In a span, because a disabled button gets no pointer events and so no tooltip. -->
-          <span [appTooltip]="a.owner ? null : NOT_THE_OWNER" [attr.tabindex]="a.owner ? null : 0">
-            <button type="button" class="primary" [disabled]="!a.owner" (click)="addCredit(a)">
-              <app-icon name="wallet" />
-              Add credit
-            </button>
-          </span>
-        </div>
         }
       </section>
 
@@ -137,17 +98,11 @@ import { SystemKeysPanelComponent } from '../apikeys/system-keys-panel.component
       .team p {
         margin: 0 0 var(--space-4);
       }
-      .balance {
-        font-size: 1.5rem;
-        margin-block: var(--space-2) var(--space-4);
-      }
     `,
   ],
 })
 export class SettingsComponent {
   private readonly accounts = inject(AccountsService);
-  private readonly dialogs = inject(Dialogs);
-  private readonly session = inject(SessionService);
   private readonly api = inject(ApiService);
 
   /**
@@ -168,9 +123,6 @@ export class SettingsComponent {
     });
   }
 
-  /** Whether this deployment charges for anything; the Credits panel exists only where it does. */
-  protected readonly monetized = computed(() => this.session.me()?.monetized ?? false);
-
   protected readonly account = computed(() => this.accounts.current());
 
   /** The tab, from `?tab=` (router component-input binding); absent is the Account tab. */
@@ -184,21 +136,4 @@ export class SettingsComponent {
   /** A personal account has only the Account tab: members, roles and system keys are a team's. */
   protected readonly tabs = computed(() => (this.account()?.kind === 'team' ? this.TABS : this.TABS.slice(0, 1)));
   protected readonly current = computed(() => this.tabs().find((t) => t.id === this.tab())?.id ?? 'account');
-  protected readonly low = computed(() => {
-    const a = this.account();
-    return !!a && a.kind === 'team' && a.credits > 0 && a.credits <= LOW_BALANCE;
-  });
-
-  protected readonly LOW_BALANCE = LOW_BALANCE;
-  /**
-   * A different sentence from the generic one, because the remedy is different: nobody in this
-   * account can be granted the right to pay for it. Transferring ownership is what moves it.
-   */
-  protected readonly NOT_THE_OWNER = 'Only the account owner can add credit.';
-
-  protected addCredit(account: Account): void {
-    // The dialog does the POST and reloads the list, so the balance above is current by the time
-    // it closes — there is nothing to do here with the account it hands back.
-    openCheckout(this.dialogs, { mode: 'credit', account });
-  }
 }

@@ -146,22 +146,17 @@ type Account struct {
 	Slug string
 	Name string
 	// Kind is fixed at creation and the database refuses to change it (design
-	// C1). A personal account is not an unpaid team account: it has no roles,
-	// no members but its owner and no balance, so the two are different things
-	// rather than two states of one thing.
+	// C1). A personal account is not a team account of one: it has no roles
+	// and no members but its owner, and cannot be transferred, so the two are
+	// different things rather than two states of one thing.
 	Kind AccountKind
 	// OwnerUserID is the one person an account answers to. It is not nullable
 	// and not a membership: a member may be removed, an owner is what remains.
 	// For a personal account it is also immutable — see C1.
 	OwnerUserID ID `gorm:"column:owner_user_id"`
-	// Credits is the team account's balance, and the only thing that limits it
-	// (C3, C13). A personal account holds zero here forever; the database
-	// refuses anything else.
-	Credits int64
-	// StaffSuspended is the other suspension (design C6). It is separate state
-	// from the balance on purpose: paying must not lift a suspension for abuse,
-	// and staff forgetting to re-enable something must not make an unfunded
-	// account work. store.Usable is the only place the two are combined.
+	// StaffSuspended is set by the operator of the service (design C6), and
+	// it is the one reason a team account stops working. store.Usable is the
+	// only place it is read as a rule.
 	StaffSuspended bool
 	CreatedAt      time.Time
 }
@@ -173,11 +168,11 @@ type Account struct {
 type AccountKind string
 
 const (
-	// AccountKindPersonal is a user's own free workspace. There is no route
+	// AccountKindPersonal is a user's own workspace. There is no route
 	// that creates one — a user has one because they are a user.
 	AccountKindPersonal AccountKind = "personal"
-	// AccountKindTeam is a funded account that may hold other members, be
-	// transferred, and be suspended when its balance runs out.
+	// AccountKindTeam is an account that may hold other members and be
+	// transferred.
 	AccountKindTeam AccountKind = "team"
 )
 
