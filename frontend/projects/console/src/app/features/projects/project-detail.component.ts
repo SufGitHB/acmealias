@@ -1,17 +1,11 @@
-import { Component, computed, inject, input, OnChanges, signal } from '@angular/core';
-import { Router } from '@angular/router';
-import { NzButtonModule } from 'ng-zorro-antd/button';
-import { NzIconModule } from 'ng-zorro-antd/icon';
-import { NzModalService } from 'ng-zorro-antd/modal';
-import { NzTableModule } from 'ng-zorro-antd/table';
-import { NzTagModule } from 'ng-zorro-antd/tag';
-import { NzAlertModule } from 'ng-zorro-antd/alert';
-import { NzToolTipModule } from 'ng-zorro-antd/tooltip';
-import { ApiService, CAAStatus, CAN_ADMIN_PROJECT, CAN_WRITE, HelpHintComponent, CertificateState, DelegationStatus, Domain, LBNode, PageHeaderComponent, Project, RecordCheck, SessionService, VerificationResult, apiErrorMessage, confirmAction, may , NOT_PERMITTED} from '@acme/shared';
+import { Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, input, OnChanges, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
+import { Router, RouterLink } from '@angular/router';
+import { ApiKey, ApiService, CAAStatus, CAN_ADMIN_PROJECT, CAN_WRITE, CertificateState, DelegationStatus, Dialogs, Domain, HelpHintComponent, Icon, LBNode, NOT_PERMITTED, PageHeaderComponent, Project, RecordCheck, Tooltip, VerificationResult, apiErrorMessage, confirm, may } from '@acme/shared';
+import { toneOf } from '@acme/shared';
 import { openDomainEditor } from '../domains/domain-editor.component';
 import { ApiKeysPanelComponent } from '../apikeys/apikeys-panel.component';
 import { ProjectUsagePanelComponent } from '../reporting/project-usage-panel.component';
-import { DnsRecordsPanelComponent, RecordKind } from './dns-records-panel.component';
+import { DnsRecordsPanelComponent, RecordFocus } from './dns-records-panel.component';
 import { InteractionsPanelComponent } from './interactions-panel.component';
 import { openNodeCreateModal } from './node-create.modal';
 import { openNodeEditModal } from './node-edit.modal';
@@ -21,44 +15,29 @@ import { openCertificateModal } from './certificate.modal';
 import { openDomainSettings } from '../domains/domain-settings.modal';
 import { StatusChip, activationChip, caaChip, certificateChip, delegationChip, domainCheckFor, dotTitle } from './domain-status';
 
-/**
- * Folds one pass's answers into the ones already on screen.
- *
- * A partial pass — ?records=delegation, say — comes back with every domain present and its CAA row
- * reading "not checked", because the service builds the answer from what a domain NEEDS and not
- * from what it asked. Taking that response whole would therefore blank the CAA column somebody
- * checked a minute ago, which is the exact failure two buttons exist to avoid: pressing one must
- * never undo the other.
- *
- * So a kinded pass replaces only its own half, per domain, and a pass that named no kind — the
- * recorded re-check — replaces everything, because it genuinely asked everything.
- *
- * Domains are matched by id and a domain absent from the previous answer simply takes the new one:
- * the pair of answers can disagree about which domains exist, since one of them may predate a
- * domain being added.
- */
-function mergeChecks(
-  previous: VerificationResult | null,
-  incoming: VerificationResult,
-  kind?: RecordKind,
-): VerificationResult {
-  if (!kind || !previous) return incoming;
-  const before = new Map(previous.domains.map((d) => [d.domainId, d]));
-  return {
-    ...incoming,
-    domains: incoming.domains.map((d) => {
-      const old = before.get(d.domainId);
-      if (!old) return d;
-      return kind === 'delegation'
-        ? { ...d, caa: old.caa }
-        : { ...d, delegation: old.delegation };
-    }),
-  };
-}
+/** The four steps from an empty project to one that answers challenges, in the order they happen. */
+type StepId = 'domain' | 'cname' | 'key' | 'node';
+
+/** The page's tabs: one subject each. The first is the default and has no `?tab=`. */
+const TABS = [
+  { id: 'overview', label: 'Overview' },
+  // The short label is the one a phone shows: five full labels do not fit 360px, and a tab row that
+  // scrolls hides Settings past its edge (review round 3).
+  { id: 'domains', label: 'Domains & DNS', short: 'DNS' },
+  { id: 'keys', label: 'Keys' },
+  { id: 'activity', label: 'Activity' },
+] as const;
+type TabId = (typeof TABS)[number]['id'];
 
 /**
  * A project: its nodes, its domain table, the API keys panel, and the reporting the project level
  * always had — usage over time.
+ *
+ * FIVE TABS WHERE THERE WAS ONE LONG PAGE (redesign-ui-idp-kit). Seven sections stacked in a column
+ * made the operator scroll past the keys to find the domains and past the usage chart to find the
+ * delete button. Each tab is one subject; the choice is in `?tab=` (router component-input binding),
+ * so a tab can be linked and survives reload. Overview carries the setup checklist while the
+ * project is incomplete, and the nodes.
  *
  * THE DNS PLAN PANEL IS GONE (design G2), and with it the record table, the zone-snippet
  * download, `Copy records` and `Run verification`. It described the whole project as a record set
@@ -68,28 +47,23 @@ function mergeChecks(
  * what is true of each. The two endpoints behind it no longer exist, so nothing here may call
  * them.
  *
- * This is the merge of two screens (change collapse-project-and-loadbalancer, design L6), and
- * the asymmetry is worth naming because it decided the shape: the load balancer screen was the
- * REAL one — nodes, domains, the plan, the keys — and the project screen was a list of links to
- * it plus two reporting panels. So this keeps the former whole and folds the latter's two
- * panels in at the bottom. What disappeared is the table of load balancers, which had exactly
- * one row in every deployment anybody ran.
+ * This is the merge of two screens (change collapse-project-and-loadbalancer, design L6): the load
+ * balancer screen was the REAL one — nodes, domains, the plan, the keys — and the project screen
+ * was a list of links to it plus two reporting panels. What disappeared is the table of load
+ * balancers, which had exactly one row in every deployment anybody ran.
  */
 @Component({
   selector: 'app-project-detail',
   imports: [
+    RouterLink,
     PageHeaderComponent,
     HelpHintComponent,
+    Icon,
+    Tooltip,
     ApiKeysPanelComponent,
     DnsRecordsPanelComponent,
     InteractionsPanelComponent,
     ProjectUsagePanelComponent,
-    NzToolTipModule,
-    NzAlertModule,
-    NzButtonModule,
-    NzIconModule,
-    NzTableModule,
-    NzTagModule,
   ],
   template: `
     <!-- Two crumbs where there were three. "Projects › my-project › prod" is now
@@ -98,486 +72,491 @@ function mergeChecks(
       [crumbs]="[{ label: 'Projects', link: '/projects' }, { label: project()?.slug ?? '…' }]"
       [title]="project()?.name ?? 'Project'"
       [subtitle]="subtitle()"
-    />
+      [tabs]="true"
+    >
+      <nav pageTabs class="kit-tabs" aria-label="Project">
+        @for (t of TABS; track t.id) {
+          <a [routerLink]="[]" [queryParams]="{ tab: t.id === 'overview' ? null : t.id }"
+            [class.active]="current() === t.id" [attr.aria-current]="current() === t.id ? 'page' : null">
+            @if ('short' in t) {<span class="wide">{{ t.label }}</span><span class="narrow">{{ t.short }}</span>} @else {{{ t.label }}}
+          </a>
+        }
+      </nav>
+    </app-page-header>
 
     @if (error(); as msg) {
-      <p class="ac-error">{{ msg }}</p>
+      <p class="kit-msg bad">{{ msg }}</p>
     }
 
-    <section>
-      <div class="panel-head">
-        <h2>
-          Nodes
-          <app-help-hint
-            heading="Nodes"
-            [paragraphs]="[
-              'The machines of your load balancer — the ones that terminate TLS and run the ACME client. A project usually has one row per node, and a single-node deployment has exactly one.',
-              'Each node runs ACME independently unless the nodes share their certificate storage, so during a renewal several of them may publish a challenge value for the same name at once. That is expected: the values coexist, and every one of them validates.',
-              'The addresses are what certificate observation connects to. When a domain has it switched on, we open a TLS connection to every node on IPv4 and on IPv6 separately and record what each one presented — which is how “renewed on IPv4 but not on IPv6” becomes visible rather than becoming an outage.',
-              'They are also what an API key restricted to this project’s nodes is allowed to connect from. Add a node here before pointing its ACME client at us, or a restricted key will refuse it.'
-            ]"
-          />
-        </h2>
-        <button
-          nz-button
-          nzType="primary"
-          nzSize="small"
-          [disabled]="!canWrite()"
-          nz-tooltip
-          [nzTooltipTitle]="canWrite() ? null : NOT_PERMITTED"
-          (click)="createNode()"
-        >
-          <span nz-icon nzType="plus"></span>
-          Add node
-        </button>
-      </div>
-
-      <nz-table
-        class="ac-table"
-        nzSize="small"
-        nzBordered
-        [nzData]="project()?.nodes ?? []"
-        [nzShowPagination]="false"
-        nzNoResult="No nodes yet."
-      >
-        <thead>
-          <tr>
-            <!-- TWELFTHS, and the same twelfths the Domains table below uses, so the two tables
-                 share a rhythm instead of each finding its own: 2 / 3 / 6 / 1 here against
-                 2 / 3 / 2 / 2 / 2 / 1 there, which puts a column boundary at the same place on
-                 both at 2, 5 and 11. Percentages rather than rem because the tables are the full
-                 width of the page and rem stops tracking it the moment the window changes. -->
-            <th nzWidth="16.6667%">Label</th>
-            <th nzWidth="25%">IPv4</th>
-            <th nzWidth="50%">IPv6</th>
-            <th nzWidth="8.3333%"></th>
-          </tr>
-        </thead>
-        <tbody>
-          @for (n of project()?.nodes ?? []; track n.id) {
-            <tr>
-              <td>{{ n.label }}</td>
-              <td class="ac-mono">{{ n.ipv4 || '—' }}</td>
-              <td class="ac-mono">{{ n.ipv6 || '—' }}</td>
-              <td class="row-actions">
-                <button
-                  nz-button
-                  nzType="text"
-                  nzSize="small"
-                  [disabled]="!canWrite()"
-                  nz-tooltip
-                  [nzTooltipTitle]="canWrite() ? 'Edit addresses' : NOT_PERMITTED"
-                  aria-label="Edit addresses"
-                  (click)="editNode(n)"
-                >
-                  <span nz-icon nzType="edit"></span>
-                </button>
-                <button
-                  nz-button
-                  nzType="text"
-                  nzDanger
-                  nzSize="small"
-                  [disabled]="!canWrite()"
-                  nz-tooltip
-                  [nzTooltipTitle]="canWrite() ? 'Delete node' : NOT_PERMITTED"
-                  aria-label="Delete node"
-                  (click)="deleteNode(n)"
-                >
-                  <span nz-icon nzType="delete"></span>
-                </button>
-              </td>
-            </tr>
-          }
-        </tbody>
-      </nz-table>
-    </section>
-
-    <section>
-      <div class="panel-head">
-        <h2>
-          Domains
-          <app-help-hint
-            heading="Domains"
-            [paragraphs]="[
-              'The names this project may obtain certificates for. A key belonging to this project can publish a challenge for these names and for nothing else, so this table is the boundary as well as the inventory.',
-              'Each domain gets an alias label, and you publish one CNAME for it — from _acme-challenge under your own name, to that label in our zone. Once, by hand. Every renewal after that happens without you, and we never ask for a credential to your DNS.',
-              'Challenges says what we will do for the name right now, from what we have already seen: until the delegation has been observed once, a challenge for it is refused rather than served.',
-              'Validation is three live verdicts, one dot each — the delegation CNAME as DNS answers it this second, the CAA records that decide whether the CA may issue at all, and the certificate we last observed. The third dot is grey unless observation is switched on for that domain, which is per domain and off until you ask for it.',
-              'A wildcard and its base name validate at the same challenge name, because the *. label is stripped before the name is formed. So *.example.com and example.com share one alias and one CNAME between them, not two.'
-            ]"
-          />
-        </h2>
-        <!--
-          RECHECK IS ONE BUTTON BECAUSE IT WAS ALWAYS ONE ACTION. It used to sit on every row,
-          which read as "check this domain" — and it never was: the control posts
-          /projects/:id/verification, which looks up every domain in the project and records what
-          it saw for all of them. A per-row button for a whole-project action is a promise the
-          code does not keep, and it also put a spinner on one row while the others changed
-          underneath it.
-
-          Outline rather than primary: the primary action on this panel is adding a domain. This
-          one is a refresh, and two filled buttons side by side make neither of them the answer to
-          "what do I do here".
-        -->
-        <button
-          nz-button
-          nzSize="small"
-          [nzLoading]="verifying()"
-          [disabled]="!project()?.domains?.length"
-          nz-tooltip
-          nzTooltipTitle="Look up every domain's delegation and CAA now, and record what we see"
-          (click)="checkNow()"
-        >
-          <span nz-icon nzType="reload"></span>
-          Recheck
-        </button>
-        <button
-          nz-button
-          nzType="primary"
-          nzSize="small"
-          [disabled]="!canWrite() || !project()"
-          nz-tooltip
-          [nzTooltipTitle]="canWrite() ? null : NOT_PERMITTED"
-          (click)="addDomain()"
-        >
-          <span nz-icon nzType="plus"></span>
-          Add domain
-        </button>
-      </div>
-
-      <nz-table
-        class="ac-table"
-        nzSize="small"
-        nzBordered
-        [nzData]="project()?.domains ?? []"
-        [nzShowPagination]="false"
-        nzNoResult="No domains yet."
-      >
-        <thead>
-          <tr>
-            <th nzWidth="16.6667%">Name</th>
-            <th nzWidth="25%">Challenge name</th>
-            <th nzWidth="16.6667%">Alias</th>
-            <!-- Two twelfths now the cell holds one badge. It was 16rem when it also carried a
-                 timestamp and a button. -->
-            <th nzWidth="16.6667%">Challenges</th>
-            <!-- Three dots and their type names, not three labelled chips: the column was 18rem
-                 of mostly whitespace, and the width no longer depends on what the verdicts say. -->
-            <th nzWidth="16.6667%">Validation</th>
-            <th nzWidth="8.3333%"></th>
-          </tr>
-        </thead>
-        <tbody>
-          @for (d of project()?.domains ?? []; track d.id) {
-            <tr>
-              <td>{{ d.name }}</td>
-              <td class="ac-mono">{{ d.challengeName }}</td>
-              <td>{{ d.aliasLabel }}</td>
-              <!-- What the SERVICE will do for this domain, from what it has stored — as opposed
-                   to the live lookup in the next cell, which says what DNS says this second. The
-                   two disagree for a few minutes after somebody publishes the record, and that
-                   gap is exactly what the check-now button below is for (task 4.3). -->
-              <td>
-                <!--
-                  THE BADGE ALONE. This cell also carried a "Last looked / Last seen" timestamp
-                  and a Check now button, and both moved rather than went: the button is the
-                  Recheck control above, because it always acted on every domain rather than on
-                  this row, and the timestamp is in the badge's tooltip, where it answers the
-                  question it always answered — how long has this been true — without spending a
-                  line of every row on a date most rows never need.
-                -->
-                @if (activation(d); as act) {
-                  <nz-tag [nzColor]="act.colour" nz-tooltip [nzTooltipTitle]="act.tooltip + lookedAt(d)">{{ act.label }}</nz-tag>
-                }
-              </td>
-              <!-- A dot per record type this domain HAS: a filled circle, the type beside it, the
-                   verdict in the tooltip, and a click that opens the dialog for that type alone
-                   (G3). The label is the record TYPE and never the verdict — a label reading
-                   "configured incorrectly" makes a row's width depend on how broken it is, and a
-                   table whose columns move as state changes is a table nobody can scan.
-
-                   A type this domain does not have gets NO dot rather than a grey one: CAA with
-                   no issuer configured, TLS with the switch off. A grey dot would claim we meant
-                   to look. And every dot is clickable, green included — a control that appears
-                   only when something is wrong teaches people to read its presence as an alarm. -->
-              <td>
-                @if (checks(d); as ch) {
-                  <div class="dots">
-                    <button type="button" class="dot-btn" nz-tooltip [nzTooltipTitle]="title(ch.delegation)" (click)="explainDelegation(d)">
-                      <span class="dot" [class]="'dot-' + ch.delegation.colour"></span>
-                      CNAME
-                    </button>
-                    @if (ch.caa; as caa) {
-                      <button type="button" class="dot-btn" nz-tooltip [nzTooltipTitle]="title(caa)" (click)="explainCaa(d)">
-                        <span class="dot" [class]="'dot-' + caa.colour"></span>
-                        CAA
-                      </button>
-                    }
-                    @if (ch.tls; as tls) {
-                      <button type="button" class="dot-btn" nz-tooltip [nzTooltipTitle]="title(tls)" (click)="explainCertificate(d)">
-                        <span class="dot" [class]="'dot-' + tls.colour"></span>
-                        TLS
-                      </button>
-                    }
-                  </div>
-                }
-              </td>
-              <td class="row-actions">
-                <!--
-                  NO acme-dns CREDENTIALS ACTION HERE. It used to sit at the head of this cell and
-                  mint a key bound to the domain, which put "create a credential" in the middle of
-                  a table people read to see whether their DNS is right. Minting belongs where the
-                  other keys are minted; a domain row is for looking at a domain.
-                -->
-                <button
-                  nz-button
-                  nzType="text"
-                  nzSize="small"
-                  [disabled]="!canWrite()"
-                  nz-tooltip
-                  [nzTooltipTitle]="canWrite() ? 'Observation settings' : NOT_PERMITTED"
-                  aria-label="Observation settings"
-                  (click)="domainSettings(d)"
-                >
-                  <span nz-icon nzType="safety-certificate"></span>
-                </button>
-                <button
-                  nz-button
-                  nzType="text"
-                  nzDanger
-                  nzSize="small"
-                  [disabled]="!canWrite()"
-                  nz-tooltip
-                  [nzTooltipTitle]="canWrite() ? 'Delete domain' : NOT_PERMITTED"
-                  aria-label="Delete domain"
-                  (click)="deleteDomain(d)"
-                >
-                  <span nz-icon nzType="delete"></span>
-                </button>
-              </td>
-            </tr>
-          }
-        </tbody>
-      </nz-table>
-
-      <!-- A failure somebody PRESSED for. It used to sit under the plan panel, which is where the
-           button was; the button is on the row now, and the banner follows it rather than the
-           panel it outlived. A check nobody asked for still gets no banner (design D1) — it
-           degrades the dots it concerns and never the page. -->
-      @if (verifyError(); as msg) {
-        <nz-alert nzType="error" [nzMessage]="msg" nzShowIcon />
-      }
-    </section>
-
-    @if (project(); as p) {
+    <div class="kit-stack">
+    @switch (current()) {
+    @case ('overview') {
       <!--
-        Under the domain table and above the keys: it is the answer to the question the dots on
-        that table raise — "what should this name have on it" — and a reader who has just found a
-        red dot scrolls down, not up.
+        WHAT TO DO NEXT, as structure rather than prose: four steps, a pill each, and the next one's
+        action is the only primary button on the page. It goes away once all four are done, which
+        is the state an operator spends most of their time in. Hidden until the key count is known,
+        so a complete project does not flash a checklist on every visit.
       -->
-      <section>
+      <!--
+        THE ONE PROBLEM DOMAIN, on the tab people land on (review round 2). Once the checklist is
+        gone a project with five active domains and one waiting showed nothing here at all, and the
+        one domain that cannot get a certificate was a blue pill two clicks away. One line, the
+        domain's name, and the way to the record that fixes it. While the checklist still names the
+        CNAME step it says this itself, so the line waits until then.
+      -->
+      @if (attention().length && nextStep() !== 'domain' && nextStep() !== 'cname') {
+        <p class="kit-msg warn attention" role="status">
+          <app-icon name="warning" />
+          @if (attention().length === 1) {
+            <span><b>{{ attention()[0].name }}</b> needs its CNAME</span>
+            <button type="button" class="link-btn" (click)="showRecord(attention()[0])">Show record</button>
+          } @else {
+            <span><b>{{ attention().length }} domains</b> need their CNAME</span>
+            <button type="button" class="link-btn" (click)="go('domains')">Show domains</button>
+          }
+        </p>
+      }
+
+      @if (project() && keyCount() !== null && nextStep()) {
+        <section class="kit-card flush" aria-labelledby="setup-h">
+          <header class="kit-section-head"><h2 id="setup-h">Set up</h2></header>
+          <ol class="steps">
+            @for (s of steps(); track s.id; let i = $index) {
+              <li [class.next]="s.id === nextStep()" [class.todo]="!s.done">
+                <span class="n">{{ i + 1 }}</span>
+                <span class="what">{{ s.label }}</span>
+                <span class="kit-pill" [class.ok]="s.done">{{ s.done ? 'done' : 'to do' }}</span>
+                <span class="go">
+                  @if (!s.done) {
+                    @switch (s.id) {
+                      @case ('domain') {
+                        <span [appTooltip]="canWrite() ? null : NOT_PERMITTED">
+                          <button type="button" [class.primary]="nextStep() === 'domain'" [disabled]="!canWrite()" (click)="addDomain()">Add domain</button>
+                        </span>
+                      }
+                      @case ('cname') {
+                        <button type="button" [class.primary]="nextStep() === 'cname'" (click)="showFirstRecord()">Show record</button>
+                      }
+                      @case ('key') {
+                        <button type="button" [class.primary]="nextStep() === 'key'" (click)="go('keys')">Go to keys</button>
+                      }
+                      @case ('node') {
+                        <!-- The step's own action, like the other three: it opens the dialog. The
+                             Nodes card's Add node stays plain, so the page has one primary. -->
+                        <span [appTooltip]="canWrite() ? null : NOT_PERMITTED">
+                          <button type="button" [class.primary]="nextStep() === 'node'" [disabled]="!canWrite()" (click)="createNode()">Add node</button>
+                        </span>
+                      }
+                    }
+                  }
+                </span>
+              </li>
+            }
+          </ol>
+        </section>
+      }
+
+      <section class="kit-card flush" aria-labelledby="nodes-h">
+        <header class="kit-section-head">
+          <div>
+            <!-- data-focus-fallback: deleting the last node removes the row whose button had the
+                 focus, and the dialog hands it here rather than to the card's help button. -->
+            <h2 id="nodes-h" data-focus-fallback>
+              Nodes
+              <app-help-hint
+                heading="Nodes"
+                [paragraphs]="[
+                  'The machines that terminate TLS and run the ACME client. Certificate observation connects to these addresses, and a key restricted to this project’s nodes may only connect from them.'
+                ]"
+              />
+            </h2>
+          </div>
+          <!-- Not while the checklist's fourth step is still to do: that step has its own Add node,
+               and two of them on one screen read as two different things (review round 5). -->
+          @if (project()?.nodes?.length) {
+            <div class="kit-actions">
+              <span [appTooltip]="canWrite() ? null : NOT_PERMITTED">
+                <button type="button" [disabled]="!canWrite()" (click)="createNode()">
+                  <app-icon name="plus" /> Add node
+                </button>
+              </span>
+            </div>
+          }
+        </header>
+        <div class="kit-table-scroll">
+          <!-- One column for the node: its name, and its addresses as a muted second line. -->
+          <table class="kit-table kit-table-stack stack-actions-top nodes">
+            <colgroup>
+              <col />
+              <col class="actions" />
+            </colgroup>
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col" aria-label="Actions"></th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (n of project()?.nodes ?? []; track n.id) {
+                <tr [attr.data-node]="n.id">
+                  <td class="kit-clip-lines">
+                    <span>{{ n.label }}</span>
+                    <span class="kit-mono kit-hint" [appTooltip]="addresses(n)">{{ addresses(n) }}</span>
+                  </td>
+                  <td class="row-actions">
+                    <button type="button" class="icon-btn" [disabled]="!canWrite()"
+                      [appTooltip]="canWrite() ? 'Edit addresses' : NOT_PERMITTED" [attr.aria-label]="'Edit addresses of ' + n.label" (click)="editNode(n)">
+                      <app-icon name="edit" />
+                    </button>
+                    <button type="button" class="icon-btn danger" [disabled]="!canWrite()"
+                      [appTooltip]="canWrite() ? 'Delete node' : NOT_PERMITTED" [attr.aria-label]="'Delete node ' + n.label" (click)="deleteNode(n)">
+                      <app-icon name="delete" />
+                    </button>
+                  </td>
+                </tr>
+              } @empty {
+                <tr><td class="kit-empty" colspan="2">{{ project() ? 'No nodes yet.' : 'Loading…' }}</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!--
+        At the foot of Overview, under everything else, and framed in red while it can be used: it is
+        the one control here that destroys the thing the screen is about. While it cannot, the card is
+        a plain one with a quiet line — a red frame round a disabled button shouts about nothing
+        (review round 5). It had a Settings tab of its own, which held
+        nothing else (review round 4); an old ?tab=settings link lands here.
+
+        Disabled rather than hidden for somebody without the grant, like every other control in this
+        console (NOT_PERMITTED in @acme/shared): they learn where the capability lives. The server
+        refuses it regardless — project.admin follows membership of the account's unrestricted role.
+
+        And disabled while the project holds domains, because the API declines that delete
+        (ErrNotEmpty, inventory.DeleteProject). The hint line itself then names the remedy — a
+        reason only in a hover tooltip is a reason a touch screen and most people never see. The
+        409 is still shown here should the list be stale.
+      -->
+      @if (project(); as p) {
+        <section class="kit-card danger-zone" [class.armed]="!deleteBlocked()" aria-labelledby="delete-h">
+          <div class="danger-text">
+            <h2 id="delete-h">Delete project</h2>
+            <p class="kit-hint">{{ deleteHint() }}</p>
+            @if (deleteError(); as msg) {
+              <p class="kit-msg bad">{{ msg }}</p>
+            }
+          </div>
+          <span [appTooltip]="canAdmin() ? null : NOT_PERMITTED" [attr.tabindex]="canAdmin() ? null : 0">
+            <button type="button" [class.danger]="!deleteBlocked()" [disabled]="!!deleteBlocked() || deleting()" [attr.aria-busy]="deleting()" (click)="deleteProject(p)">
+              <app-icon name="delete" /> Delete project
+            </button>
+          </span>
+        </section>
+      }
+    }
+
+    @case ('domains') {
+      <section class="kit-card flush" aria-labelledby="domains-h">
+        <header class="kit-section-head">
+          <div>
+            <h2 id="domains-h">
+              Domains
+              <app-help-hint
+                heading="Domains"
+                [paragraphs]="[
+                  'The names this project may get certificates for. Each needs one CNAME from _acme-challenge to its alias, published once; *.example.com and example.com share it.',
+                  'Status is what we will do now, from what we have seen. The dots are live: CNAME, CAA, and TLS where observation is on.'
+                ]"
+              />
+            </h2>
+          </div>
+          <div class="kit-actions">
+            <!--
+              ONE CHECK FOR THE WHOLE TAB (review round 2). There were three: Recheck here, and a
+              Check DNS on each of the two record tables below, each asking a different subset and
+              two of them recording nothing — three buttons for what a person experiences as one
+              question, "is my DNS right now?". This one posts /projects/:id/verification with no
+              ?records=, which looks up every domain's CNAME and CAA, records what it saw (so a domain
+              whose record has just been published turns active in front of them) and reloads the
+              rows. Never on a row: it was always a whole-project action.
+
+              Not primary: the primary action on this card is adding a domain. This one is a refresh.
+            -->
+            <button type="button" class="ghost" [disabled]="verifying() || !project()?.domains?.length" [attr.aria-busy]="verifying()"
+              appTooltip="Look up every domain's CNAME and CAA now" (click)="checkNow()">
+              <app-icon name="reload" [class.spin]="verifying()" /> Check DNS
+            </button>
+            <span [appTooltip]="canWrite() ? null : NOT_PERMITTED">
+              <button type="button" [class.primary]="nextStep() === 'domain'" [disabled]="!canWrite() || !project()" (click)="addDomain()">
+                <app-icon name="plus" /> Add domain
+              </button>
+            </span>
+          </div>
+        </header>
+
+        <!-- A failure somebody PRESSED for, under the table whose dots it concerns. A check nobody
+             asked for still gets no banner (design D1) — it degrades the dots and never the page. -->
+        @if (verifyError(); as msg) {
+          <p class="kit-msg bad verify-error">{{ msg }}</p>
+        }
+
+        <div class="kit-table-scroll">
+          <!-- Three columns where there were six: the domain, its status with the live check dots
+               beside it, and the actions. The delegation (challenge name → alias) is not repeated
+               here: the records table below prints it whole, and the waiting pill leads to it. -->
+          <table class="kit-table kit-table-stack domains">
+            <colgroup>
+              <col />
+              <col style="width: 23rem" />
+              <col class="actions" />
+            </colgroup>
+            <thead>
+              <tr>
+                <th scope="col">Domain</th>
+                <th scope="col">Status</th>
+                <th scope="col" aria-label="Actions"></th>
+              </tr>
+            </thead>
+            <tbody>
+              <!-- Waiting and not-resolving domains first: the row that needs somebody is the one they
+                   should not have to look for. Sorted on the stored state only, so a check that has
+                   not changed it moves nothing. -->
+              @for (d of sortedDomains(); track d.id) {
+                <tr>
+                  <td class="kit-clip name" [appTooltip]="d.name">{{ d.name }}</td>
+                  <!-- What the SERVICE will do for this domain, from what it has stored — as opposed
+                       to the live lookup in the next cell, which says what DNS says this second. The
+                       two disagree for a few minutes after somebody publishes the record, and that
+                       gap is what Check DNS is for (task 4.3). The "Last looked / Last seen"
+                       timestamp is in the pill's tooltip, where it answers "how long has this been
+                       true" without spending a line of every row on a date most rows never need. -->
+                  <!-- One cell, one group: the pill and the dots after it, under the one Status
+                       heading. Stacked, it is the card's second line, unlabelled — the pill and the
+                       dots say what they are. -->
+                  <td class="status-cell">
+                    <div class="status">
+                    <span class="pill-slot">
+                      @if (activation(d); as act) {
+                        @if (act.colour === 'green') {
+                          <span class="kit-pill" [class]="'kit-pill ' + tone(act.colour)" tabindex="0" [appTooltip]="act.tooltip + lookedAt(d)">{{ act.label }}</span>
+                        } @else {
+                          <!-- The state that needs somebody is also the way to the fix: it scrolls to
+                               this domain's CNAME in the records table below and marks it. -->
+                          <button type="button" [class]="'kit-pill ' + tone(act.colour)"
+                            [appTooltip]="act.tooltip + lookedAt(d)" [attr.aria-label]="d.name + ': ' + act.label + '. Show its CNAME record'"
+                            (click)="showRecord(d)">{{ act.label }} <app-icon name="down" /></button>
+                        }
+                      }
+                    </span>
+                  <!-- A dot per record type this domain HAS: the type beside it, the verdict in the
+                       tooltip, and a click that opens the dialog for that type alone (G3). The label
+                       is the record TYPE and never the verdict — a table whose columns move as state
+                       changes is a table nobody can scan.
+
+                       A type this domain does not have gets NO dot rather than a grey one: CAA with
+                       no issuer configured, TLS with the switch off. A grey dot would claim we meant
+                       to look. And every dot is clickable, green included — a control that appears
+                       only when something is wrong teaches people to read its presence as an alarm.
+                       Each is a real <button>, so keyboard and screen reader reach it too. -->
+                    @if (checks(d); as ch) {
+                      <div class="dots">
+                        <button type="button" class="dot-btn" [appTooltip]="title(ch.delegation)" [attr.aria-label]="'CNAME: ' + ch.delegation.label" (click)="explainDelegation(d)">
+                          <span class="kit-dot" [class]="'kit-dot ' + tone(ch.delegation.colour)"></span>CNAME
+                        </button>
+                        @if (ch.caa; as caa) {
+                          <button type="button" class="dot-btn" [appTooltip]="title(caa)" [attr.aria-label]="'CAA: ' + caa.label" (click)="explainCaa(d)">
+                            <span class="kit-dot" [class]="'kit-dot ' + tone(caa.colour)"></span>CAA
+                          </button>
+                        }
+                        @if (ch.tls; as tls) {
+                          <button type="button" class="dot-btn" [appTooltip]="title(tls)" [attr.aria-label]="'TLS: ' + tls.label" (click)="explainCertificate(d)">
+                            <span class="kit-dot" [class]="'kit-dot ' + tone(tls.colour)"></span>TLS
+                          </button>
+                        }
+                      </div>
+                    }
+                    </div>
+                  </td>
+                  <td class="row-actions">
+                    <!-- NO acme-dns CREDENTIALS ACTION HERE. Minting belongs where the other keys are
+                         minted; a domain row is for looking at a domain. -->
+                    <button type="button" class="icon-btn" [disabled]="!canWrite()"
+                      [appTooltip]="canWrite() ? 'Observation settings' : NOT_PERMITTED" [attr.aria-label]="'Observation settings for ' + d.name" (click)="domainSettings(d)">
+                      <app-icon name="safety-certificate" />
+                    </button>
+                    <button type="button" class="icon-btn danger" [disabled]="!canWrite()"
+                      [appTooltip]="canWrite() ? 'Delete domain' : NOT_PERMITTED" [attr.aria-label]="'Delete domain ' + d.name" (click)="deleteDomain(d)">
+                      <app-icon name="delete" />
+                    </button>
+                  </td>
+                </tr>
+              } @empty {
+                <tr><td class="kit-empty" colspan="3">{{ project() ? 'No domains yet.' : 'Loading…' }}</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      @if (project(); as p) {
+        <!-- Under the domain table: it answers the question its dots raise — "what should this
+             name have on it" — and a reader who has just found a red dot scrolls down, not up. -->
         <app-dns-records-panel
           [domains]="p.domains ?? []"
           [checks]="verification()?.domains ?? null"
-          [checking]="checkingKind()"
-          (check)="verify($event)"
+          [focus]="recordFocus()"
         />
-      </section>
+      }
+    }
 
-      <section>
+    @case ('keys') {
+      @if (project(); as p) {
         <app-apikeys-panel [projectId]="p.id" [project]="p" [nodes]="p.nodes ?? []" />
-      </section>
+      }
+    }
 
-      <section>
+    @case ('activity') {
+      <!-- What PEOPLE changed in this project lives in the audit log; this tab is what CLIENTS did.
+           One link across, filtered to this project. -->
+      <p class="audit-link">
+        <a routerLink="/audit" [queryParams]="{ project: id() }"><app-icon name="history" /> Audit log for this project</a>
+      </p>
+      @if (project(); as p) {
         <app-interactions-panel [projectId]="p.id" />
-      </section>
-    }
-
-    <!-- Reporting, folded in from the screen this one absorbed. Usage over time is
-         project-level and has no per-domain view; the never-queried signal is drilled
-         into from the interactions list above.
-
-         The inventory-size panel is GONE. It plotted how many nodes, domains and
-         aliases the project held over time — a chart of numbers the page already
-         states exactly, a few centimetres above, for the only moment that matters:
-         now. Growth in a count nobody sets a target for answers no question, and it
-         was the third chart on a screen whose job is the configuration. -->
-    <section>
+      }
+      <!-- Reporting, folded in from the screen this one absorbed. Usage over time is project-level
+           and has no per-domain view. The inventory-size panel is GONE: it plotted counts the page
+           already states exactly, for the only moment that matters — now. -->
       <app-project-usage-panel [projectId]="id()" />
-    </section>
-
-    <!--
-      LAST ON THE PAGE, and that is the whole placement argument: nothing below it, so nobody
-      scrolling to the keys panel or the usage chart passes over a delete button on the way. It is
-      the one control here that destroys the thing the screen is about.
-
-      Disabled rather than hidden for somebody without the grant, like every other control in this
-      console (NOT_PERMITTED in @acme/shared). A member who cannot delete projects learns where the
-      capability lives and that it is a permission they lack, instead of asking support where the
-      button went. The server refuses it regardless of what is rendered — project.admin follows
-      membership of the account's unrestricted role, so in practice the owner is who gets it.
-
-      The copy names the refusal that actually happens. The API declines to delete a project that
-      still holds domains (ErrNotEmpty, inventory.DeleteProject) — saying so up here means reading
-      it before the attempt rather than as a red line afterwards.
-    -->
-    @if (project(); as p) {
-      <section class="danger-zone">
-        <div class="danger-text">
-          <h2>Delete this project</h2>
-          <p>
-            The project, its nodes and its API keys go, and clients using those keys stop being
-            able to answer challenges. A project that still has domains in it cannot be deleted —
-            delete the domains first. This cannot be undone.
-          </p>
-          @if (deleteError(); as msg) {
-            <p class="ac-error">{{ msg }}</p>
-          }
-        </div>
-        <button
-          nz-button
-          nzDanger
-          [disabled]="!canAdmin()"
-          [nzLoading]="deleting()"
-          nz-tooltip
-          [nzTooltipTitle]="canAdmin() ? null : NOT_PERMITTED"
-          (click)="deleteProject(p)"
-        >
-          Delete project
-        </button>
-      </section>
     }
+    }
+    </div>
   `,
-  styles: [
-    `
-      section {
-        margin-bottom: 2rem;
-      }
-      .panel-head {
-        /* THE HEADING LEFT, THE CONTROLS RIGHT — and margin-left:auto on whatever follows the
-           heading rather than justify-content:space-between, because a panel with TWO buttons
-           has three children and space-between would spread all three, parking one button in the
-           middle of the row. The auto margin takes up the slack once, so every control after the
-           heading stays a group at the right edge.
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  styles: `
+    /* The table's min width as a class, not an inline style: an inline --table-min would beat the
+       kit's narrow-screen reset (kit-table-stack sets it to 0), and the stacked rows would stay wide.
+       (A bare class, so the kit's table.kit-table.kit-table-stack outranks it.) Stacked cells hold one child, which may shrink below its content (min-width: 0) so it wraps. */
+    .nodes { --table-min: 18rem; }
+    /* Stacked, a node's addresses wrap (between the two, at the " · ") rather than clipping. */
+    @media (max-width: 37.5rem) {
+      table.nodes td.kit-clip-lines > .kit-hint { white-space: normal; }
+    }
+    .domains { --table-min: 40rem; }
+    table.domains td > div { min-width: 0; }
+    h2 { display: flex; align-items: center; }
+    /* Five tabs at 360px: the short label and a tighter tab, so all five fit (Settings included).
+       Should a font still overflow, the row scrolls sideways rather than wrapping into the
+       fixed-height header row below it. */
+    nav.kit-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+    .narrow { display: none; }
+    @media (max-width: 37.5rem) {
+      .wide { display: none; }
+      .narrow { display: inline; }
+      nav.kit-tabs > a { padding-inline: var(--space-2); }
+    }
+    /* The kit draws a disabled .danger button in the danger colour (both rules are :where, and the
+       danger one comes later), so it reads as live. */
+    button.danger:disabled { color: var(--color-disabled-text); }
+    .verify-error { margin: var(--space-3) var(--space-4) 0; }
+    .attention { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin: 0; }
+    .audit-link { display: flex; justify-content: flex-end; margin: 0; font-size: var(--font-size-s); }
+    .audit-link a { display: inline-flex; align-items: center; gap: var(--space-1); }
+    /* The check's progress: the icon turns, the label stays, so the button keeps its width. */
+    .spin { animation: spin 1s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 
-           Why it matters at all: with gap alone the buttons sat against the end of the heading,
-           so their position moved with the length of a word — "Domains" and "Recent interactions"
-           put their buttons in different places on the same page, and a reader looking for the
-           button on the next panel down had to find it again. The right edge does not move. */
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        /* A few pixels more, so the heading row reads as a label for the table below rather
-           than as part of its header row. */
-        margin-bottom: 0.75rem;
-      }
-      /* Everything after the heading goes right, as a group: on the Domains panel that is BOTH
-         buttons — Recheck and Add domain — with their gap preserved between them. Targeting the
-         second child rather than the buttons by name means a panel that gains a third control
-         needs no new rule. */
-      .panel-head > :nth-child(2) {
-        margin-inline-start: auto;
-      }
-      h2 {
-        margin: 0 0.5rem 0 0;
-        font-size: 1.125rem;
-        font-weight: 500;
-      }
-      /* A dot per record type, on one line (design G3). Each is a real <button>, so the keyboard
-       * and a screen reader reach it the same way the mouse does — a clickable <span> is a
-       * control only for people using a pointer. */
-      .dots {
-        display: flex;
-        align-items: center;
-        gap: 0.75rem;
-      }
-      .dot-btn {
-        display: inline-flex;
-        align-items: center;
-        gap: 0.375rem;
-        padding: 0;
-        border: 0;
-        background: none;
-        font: inherit;
-        font-size: 0.8125rem;
-        color: var(--ac-muted);
-        cursor: pointer;
-      }
-      .dot-btn:hover,
-      .dot-btn:focus-visible {
-        color: inherit;
-      }
-      .dot {
-        width: 0.625rem;
-        height: 0.625rem;
-        border-radius: 50%;
-        display: inline-block;
-      }
-      /* The three colours and grey, and grey is "we did not look" rather than "this is fine".
-       * Falling back to literals because a deployment that has not defined these tokens would
-       * otherwise render four invisible dots, which is worse than four wrong ones. */
-      .dot-green {
-        background: var(--ac-ok, #52c41a);
-      }
-      .dot-orange {
-        background: var(--ac-warn, #fa8c16);
-      }
-      .dot-red {
-        background: var(--ac-error, #f5222d);
-      }
-      .dot-default {
-        background: var(--ac-line, #d9d9d9);
-      }
-      /* Row actions are icons only — the label is in the tooltip and the aria-label, so a table
-       * of twenty rows is not twenty repetitions of the word "Delete". */
-      .row-actions {
-        white-space: nowrap;
-      }
+    /* The setup checklist: number, step, pill, action — four aligned columns, one row a step. */
+    .steps { margin: 0; padding: 0; list-style: none; }
+    .steps li {
+      display: grid;
+      grid-template-columns: 1.5rem minmax(0, 1fr) auto 9rem;
+      align-items: center;
+      gap: var(--space-3);
+      padding: var(--space-2) var(--space-4);
+      border-bottom: 1px solid var(--color-border);
+    }
+    /* Every row one control tall, button or not, so the list does not shrink when a step is done. */
+    .steps .go { min-height: var(--control-height); align-items: center; }
+    .steps li:last-child { border-bottom: 0; }
+    .steps .n { color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+    .steps li.next .what { font-weight: 600; }
+    .steps .go { display: flex; justify-content: flex-end; }
+    @media (max-width: 30rem) {
+      .steps li { grid-template-columns: 1.25rem minmax(0, 1fr) auto; }
+      .steps .go { grid-column: 2 / -1; justify-content: flex-start; }
+      .steps li:not(.todo) .go { display: none; }
+    }
 
-      /* Set apart by a red frame rather than by distance alone: the sections above it are all
-         boxes in a column, and a delete button in one more of those reads as the next panel's
-         ordinary control. The text sits left and the button right, which is the shape every panel
-         head on this page already has. */
-      .danger-zone {
-        display: flex;
-        align-items: flex-start;
-        gap: 2rem;
-        flex-wrap: wrap;
-        padding: 1rem 1.25rem;
-        border: 1px solid var(--ac-error, #f5222d);
-        border-radius: 4px;
+    /* A dot per record type, on one line (design G3). */
+    .dots { display: flex; align-items: center; gap: var(--space-3); }
+    /* The pill and its dots as one group: they follow each other at the gap of one, so the dots do
+       not stand apart as a column of their own without a heading (review round 4). */
+    .status { display: flex; align-items: center; gap: var(--space-3); }
+    /* A slot as wide as the longest status ("waiting for delegation ⌄"), so the dots start at the
+       same x on every row whatever the pill says (review round 5). */
+    .pill-slot { flex: none; width: 9.5rem; }
+    .dot-btn {
+      display: inline-flex; align-items: center; gap: var(--space-1);
+      min-height: 0; padding: 0; border: 0; background: none;
+      font-size: var(--font-size-s); color: var(--color-text-muted); cursor: pointer;
+    }
+    .dot-btn:hover, .dot-btn:focus-visible { background: none; color: var(--color-text); }
+    /* Stacked on a phone, a domain is two lines: its name with the actions at the end, then the
+       pill and the dots. */
+    @media (max-width: 37.5rem) {
+      .status { flex-wrap: wrap; row-gap: var(--space-1); }
+      table.kit-table.kit-table-stack.domains > tbody > tr:not(:has(> td.kit-empty)) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        column-gap: var(--space-2);
+        padding-block: var(--space-1) var(--space-2);
       }
-      .danger-text {
-        flex: 1 1 20rem;
-      }
-      .danger-zone h2 {
-        margin-bottom: 0.25rem;
-      }
-      .danger-zone p {
-        margin: 0;
-        color: var(--ac-muted);
-        max-width: 60ch;
-      }
-      .danger-zone p + p {
-        margin-top: 0.5rem;
-      }
-      /* Pushed to the right edge, and kept there when the text wraps to its own line on a narrow
-         screen — the same auto margin the panel heads use. */
-      .danger-zone button {
-        margin-inline-start: auto;
-      }
-    `,
-  ],
+      table.kit-table.kit-table-stack.domains > tbody > tr > td.name { grid-area: 1 / 1; padding: 0; }
+      table.kit-table.kit-table-stack.domains > tbody > tr > td.row-actions { grid-area: 1 / 2; padding: 0; }
+      table.kit-table.kit-table-stack.domains > tbody > tr > td.status-cell { grid-area: 2 / 1 / 3 / 3; padding: 0; }
+    }
+
+    /* Set apart by a red frame while armed: a delete button in one more plain card would read as an
+       ordinary control. The text sits left and the button right, like every card head on this page. */
+    .danger-zone {
+      display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3) var(--space-6);
+    }
+    .danger-zone.armed { border-color: var(--color-danger); }
+    .danger-text { flex: 1 1 18rem; }
+    .danger-text h2 { margin: 0 0 var(--space-1); }
+    .danger-text p { margin: 0; }
+    .danger-text .kit-msg { margin-top: var(--space-2); }
+  `,
 })
 export class ProjectDetailComponent implements OnChanges {
   private readonly api = inject(ApiService);
-  private readonly modal = inject(NzModalService);
-  private readonly session = inject(SessionService);
+  private readonly dialogs = inject(Dialogs);
   private readonly router = inject(Router);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
 
   readonly id = input.required<string>();
+  /** The tab, from `?tab=` (router component-input binding); absent is Overview. */
+  readonly tab = input<string | undefined>();
+  /**
+   * The record row to bring into view, from `?record=` (a challenge or registrable name). The waiting
+   * pills and the Overview line link here, so "show me the record" is one URL whichever tab it starts
+   * from, and survives a reload.
+   */
+  readonly record = input<string | undefined>();
+
+  protected readonly TABS = TABS;
+  protected readonly current = computed<TabId>(() => TABS.find((t) => t.id === this.tab())?.id ?? 'overview');
+  /** A chip's colour → the kit's tone class (design D8). */
+  protected readonly tone = toneOf;
 
   readonly project = signal<Project | null>(null);
+  /** The loaded project's id: changes on a new project, not on a reload of the same one (Check DNS). */
+  private readonly loadedId = computed(() => this.project()?.id ?? null);
   /**
    * What was observed on the wire, per domain, keyed by domain id.
    *
@@ -618,14 +597,11 @@ export class ProjectDetailComponent implements OnChanges {
   readonly canAdmin = computed(() => may(this.project(), CAN_ADMIN_PROJECT));
 
   /**
-   * Which record type has a check in flight, so the panel can spin one button and not both.
-   *
-   * Separate from `verifying`, which is the Recheck control's own spinner on the Domains panel and
-   * belongs to the recorded check. Two signals rather than one enum covering three buttons: the
-   * recorded check is a different act with a different consequence, and collapsing them would make
-   * "somebody is looking" and "somebody is writing down what we saw" one state.
+   * The record row a "waiting" pill or the Overview line asked to see: the DNS panel scrolls to it
+   * and tints it for a moment. A new object per press, so pressing the same domain twice works.
    */
-  readonly checkingKind = signal<RecordKind | null>(null);
+  readonly recordFocus = signal<RecordFocus | null>(null);
+  private focusTimer: ReturnType<typeof setTimeout> | undefined;
 
   readonly deleting = signal(false);
   /**
@@ -635,13 +611,137 @@ export class ProjectDetailComponent implements OnChanges {
    */
   readonly deleteError = signal<string | null>(null);
 
-  readonly subtitle = () => {
+  /** The slug is in the breadcrumb right above, so the subtitle is the counts alone. */
+  readonly subtitle = computed(() => {
     const p = this.project();
     if (!p) return null;
     const nodes = p.nodes?.length ?? 0;
     const domains = p.domains?.length ?? 0;
-    return `${p.slug} · ${nodes} ${nodes === 1 ? 'node' : 'nodes'} · ${domains} ${domains === 1 ? 'domain' : 'domains'}`;
-  };
+    return `${nodes} ${nodes === 1 ? 'node' : 'nodes'} · ${domains} ${domains === 1 ? 'domain' : 'domains'}`;
+  });
+
+  /**
+   * How many project keys exist, for the checklist's third step; null until asked.
+   *
+   * The ONE request this page adds over the single-page version, and only on Overview: the checklist
+   * cannot say whether a key exists without asking, and the keys panel that knows lives on another
+   * tab. It is the same read that panel makes, and a failure leaves the step "to do", which is the
+   * conservative answer.
+   */
+  readonly keyCount = signal<number | null>(null);
+
+  /** The four steps from an empty project to one that answers challenges (domain → CNAME → key → node). */
+  readonly steps = computed<{ id: StepId; label: string; done: boolean }[]>(() => {
+    const p = this.project();
+    const domains = p?.domains ?? [];
+    return [
+      { id: 'domain', label: 'Add a domain', done: domains.length > 0 },
+      // Activation, from the stored stamps: the delegation has been seen at least once.
+      { id: 'cname', label: 'Publish its CNAME', done: domains.some((d) => !!d.lastSuccessAt) },
+      { id: 'key', label: 'Create a project key', done: (this.keyCount() ?? 0) > 0 },
+      { id: 'node', label: 'Add a node', done: (p?.nodes?.length ?? 0) > 0 },
+    ];
+  });
+
+  /**
+   * The first step not done, or null once all are. Only its action is primary, wherever it appears
+   * on the page — three filled buttons (Add node, Add domain, New key) made none of them the answer
+   * to "what do I do now".
+   */
+  readonly nextStep = computed<StepId | null>(() => this.steps().find((s) => !s.done)?.id ?? null);
+
+  /** How many domains stand between this project and its deletion. */
+  readonly domainsLeft = computed(() => this.project()?.domains?.length ?? 0);
+
+  /** The remedy while domains block the delete, or null when none do. */
+  private readonly domainsRemedy = computed(() => {
+    const n = this.domainsLeft();
+    if (!n) return null;
+    return n === 1 ? 'Delete its domain first' : `Delete its ${n} domains first`;
+  });
+
+  /** Why Delete project is disabled, or null when it is not. */
+  readonly deleteBlocked = computed(() => (this.canAdmin() ? this.domainsRemedy() : NOT_PERMITTED));
+
+  /** The line under "Delete project": the remedy while domains block it, else what it destroys. */
+  readonly deleteHint = computed(() => this.domainsRemedy() ?? 'Deletes the project, its nodes and keys. Cannot be undone.');
+
+  /**
+   * The domains whose CNAME we have not seen (waiting) or no longer see (not resolving): the ones
+   * that cannot get, or will not renew, a certificate. From the stored state, like their pills.
+   */
+  readonly attention = computed(() => (this.project()?.domains ?? []).filter((d) => activationChip(d).colour !== 'green'));
+
+  /** The domain table's order: the domains that need somebody first, the rest as the API sent them. */
+  readonly sortedDomains = computed(() => {
+    const domains = this.project()?.domains ?? [];
+    const needs = new Set(this.attention());
+    return [...domains.filter((d) => needs.has(d)), ...domains.filter((d) => !needs.has(d))];
+  });
+
+  constructor() {
+    inject(DestroyRef).onDestroy(() => clearTimeout(this.focusTimer));
+    // The key count, read when Overview is shown for a loaded project — and again on every return
+    // to it, because keys are made on the Keys tab and the checklist must not lag behind them.
+    // `?record=` once the project (and so the records table) is there: mark that row.
+    effect(() => {
+      const name = this.record();
+      if (!name || !this.loadedId() || this.current() !== 'domains') return;
+      untracked(() => this.markRecord(name));
+    });
+    effect(() => {
+      const id = this.project()?.id;
+      if (!id || this.current() !== 'overview') return;
+      untracked(() => this.loadKeyCount(id));
+    });
+  }
+
+  private loadKeyCount(id: string): void {
+    this.api.get<ApiKey[]>(`/projects/${id}/keys`).subscribe({
+      next: (keys) => {
+        if (this.project()?.id === id) this.keyCount.set(keys?.length ?? 0);
+      },
+      // A failure leaves the key step "to do", the conservative answer — and shows the checklist,
+      // which also carries the only Add node while the project has none.
+      error: () => {
+        if (this.project()?.id === id) this.keyCount.set(0);
+      },
+    });
+  }
+
+  /** A node's addresses as one line: "192.0.2.10 · 2001:db8::10". */
+  addresses(n: LBNode): string {
+    return [n.ipv4, n.ipv6].filter(Boolean).join(' · ') || '—';
+  }
+
+  /** Switches tab, as the tab row's links do. */
+  go(tab: TabId): void {
+    void this.router.navigate([], { queryParams: { tab }, queryParamsHandling: 'merge' });
+  }
+
+  /**
+   * From a domain that needs its CNAME to the record that fixes it: the Domains & DNS tab, the
+   * record row scrolled into view and tinted for a moment (the DNS panel does the scrolling).
+   */
+  showRecord(d: Domain): void {
+    // The same record asked for again leaves the URL as it is, so no input changes: mark it directly.
+    if (this.current() === 'domains' && this.record() === d.challengeName) this.markRecord(d.challengeName);
+    else void this.router.navigate([], { queryParams: { tab: 'domains', record: d.challengeName } });
+  }
+
+  /** Marks one record row: the panel scrolls to it, focuses it and tints it for a moment. */
+  private markRecord(name: string): void {
+    this.recordFocus.set({ name });
+    clearTimeout(this.focusTimer);
+    this.focusTimer = setTimeout(() => this.recordFocus.set(null), 2500);
+  }
+
+  /** The checklist's CNAME step: the first domain still waiting, or just the tab. */
+  showFirstRecord(): void {
+    const d = this.attention()[0];
+    if (d) this.showRecord(d);
+    else this.go('domains');
+  }
 
   ngOnChanges(): void {
     // The id is a routed input and this component is reused across ids, so the previous
@@ -650,6 +750,7 @@ export class ProjectDetailComponent implements OnChanges {
     this.verification.set(null);
     this.checkFailed.set(false);
     this.certificates.set({});
+    this.keyCount.set(null);
     this.load();
     // NO AUTOMATIC CHECK, which reverses design D1 and is worth stating rather than leaving as an
     // absence. D1 argued that opening the screen should ask DNS, because a customer who had
@@ -664,13 +765,14 @@ export class ProjectDetailComponent implements OnChanges {
     // recursor we do not own, on behalf of somebody who did not ask, is gone with it.
   }
 
-  load(): void {
+  load(then?: () => void): void {
     // One request where there were two. The project read carries its own domains now, so the
     // second call that fetched the parent's name for a breadcrumb has nothing left to fetch.
     this.api.get<Project>(`/projects/${this.id()}`).subscribe({
       next: (p) => {
         this.project.set(p);
         this.loadCertificates(p);
+        then?.();
       },
       error: (err) => this.error.set(apiErrorMessage(err)),
     });
@@ -700,78 +802,38 @@ export class ProjectDetailComponent implements OnChanges {
   }
 
   /**
-   * The DNS panel's button: an observation and nothing else (design domain-setup-feedback D1).
-   *
-   * It stores nothing, which is what keeps it a GET — and it no longer runs on open, so "stores
-   * nothing" has stopped being the argument that makes it safe and become simply what it is. The
-   * difference from checkNow() below is not the lookup, which is identical, but whether the answer
-   * is written down against the domains.
-   */
-  verify(kind?: RecordKind): void {
-    this.checkingKind.set(kind ?? null);
-    this.runCheck(false, kind);
-  }
-
-  /**
-   * The check somebody asked for — which is also what brings a domain online (design
+   * Check DNS, the tab's one check — which is also what brings a domain online (design
    * domain-activation task 4.3).
    *
-   * Same lookup, against a POST that records what it saw. Pressing it is the difference between
-   * a customer who has just published their CNAME waiting out the poller's interval and being
-   * answerable now. There is no way to hurt yourself with it: a check that fails to see a
-   * delegation records only that we looked, and never takes an active domain offline (A3).
+   * It posts, and the POST records what it saw. Pressing it is the difference between a customer
+   * who has just published their CNAME waiting out the poller's interval and being answerable now.
+   * There is no way to hurt yourself with it: a check that fails to see a delegation records only
+   * that we looked, and never takes an active domain offline (A3). No `?records=`: it asks for
+   * the CNAME and the CAA answers together, because there is one button (review round 2).
+   *
+   * A deployment with no resolver is not an error — the route answers "not checked" for every row
+   * rather than refusing (design D4).
    */
   checkNow(): void {
-    this.runCheck(true);
-  }
-
-  /**
-   * One route, two readers: the per-domain chips and the whole-plan table below.
-   *
-   * `record` is whether somebody pressed a button, and it decides two things. It picks the POST,
-   * which stores the delegation answer, over the GET, which does not — a page must never activate
-   * domains on a customer's behalf as a side effect of being opened. And it decides whether a
-   * failure is worth a banner: an answer that was asked for and did not come deserves one, an
-   * answer nobody asked for does not (design D1).
-   *
-   * A deployment with no resolver is not an error either way — the route answers "not checked"
-   * for every row rather than refusing (design D4) — and, since nothing was asked, records
-   * nothing.
-   */
-  private runCheck(record: boolean, kind?: RecordKind): void {
-    // The screen is reused across ids and this request now takes as long as DNS does, so an
-    // answer can arrive after somebody has navigated to another project. Dropping it is the
-    // whole fix: an answer that arrives for the project somebody has just left would otherwise
-    // colour the dots of the one they are looking at now.
+    // The screen is reused across ids and this request takes as long as DNS does, so an answer can
+    // arrive after somebody has navigated to another project. Dropping it is the whole fix: an
+    // answer for the project somebody has just left would otherwise colour the dots of this one.
     const asked = this.id();
-    // Every run is a press now, so every run spins its button and every failure gets a banner.
-    // The distinction this used to draw — a spinner only for the recorded check, because the
-    // automatic pass would otherwise have put one on a control nobody touched — has no automatic
-    // pass left to draw it against.
     this.verifying.set(true);
     this.verifyError.set(null);
-    // ?records= is what makes the second button worth having: a CAA check must send no CNAME
-    // queries, or the split would be cosmetic and the screen would quietly double its DNS traffic.
-    // The recorded check names nothing and so asks for everything, as it always did.
-    const path = kind ? `/projects/${asked}/verification?records=${kind}` : `/projects/${asked}/verification`;
-    const answer = record
-      ? this.api.post<VerificationResult>(path)
-      : this.api.get<VerificationResult>(path);
-    answer.subscribe({
+    this.api.post<VerificationResult>(`/projects/${asked}/verification`).subscribe({
       next: (v) => {
         this.verifying.set(false);
-        this.checkingKind.set(null);
         if (this.id() !== asked) return;
         this.checkFailed.set(false);
-        this.verification.set(mergeChecks(this.verification(), v, kind));
-        // The recorded check has just changed the stored activation stamps, and the rows on
-        // screen still carry the old ones. Reloading is what turns "waiting for delegation" into
-        // "active" in front of the person who published the record ten seconds ago.
-        if (record) this.load();
+        this.verification.set(v);
+        // The check has just changed the stored activation stamps, and the rows on screen still
+        // carry the old ones. Reloading is what turns "waiting for delegation" into "active" in
+        // front of the person who published the record ten seconds ago.
+        this.load();
       },
       error: (err) => {
         this.verifying.set(false);
-        this.checkingKind.set(null);
         if (this.id() !== asked) return;
         this.checkFailed.set(true);
         this.verifyError.set(apiErrorMessage(err));
@@ -899,15 +961,15 @@ export class ProjectDetailComponent implements OnChanges {
    * which a documentation page cannot know.
    */
   explainDelegation(d: Domain): void {
-    openDelegationHelpModal(this.modal, { domain: d, delegation: this.answerFor(d).delegation });
+    openDelegationHelpModal(this.dialogs, { domain: d, delegation: this.answerFor(d).delegation });
   }
 
   explainCaa(d: Domain): void {
-    openCaaHelpModal(this.modal, { domain: d, caa: this.answerFor(d).caa });
+    openCaaHelpModal(this.dialogs, { domain: d, caa: this.answerFor(d).caa });
   }
 
   explainCertificate(d: Domain): void {
-    openCertificateModal(this.modal, {
+    openCertificateModal(this.dialogs, {
       domain: d,
       // Nothing observed yet is an empty list rather than an absence the dialog has to test for,
       // and the server name is the one we would ask for — the test hostname on a wildcard.
@@ -920,7 +982,7 @@ export class ProjectDetailComponent implements OnChanges {
   }
 
   editNode(n: LBNode): void {
-    openNodeEditModal(this.modal, n).afterClose.subscribe((updated?: LBNode) => {
+    void openNodeEditModal(this.dialogs, n).closed.then((updated) => {
       if (!updated) return;
       // The addresses are what an observation connects to, so the states this reloads are the
       // ones that just became about somewhere else.
@@ -928,15 +990,30 @@ export class ProjectDetailComponent implements OnChanges {
     });
   }
 
+  /**
+   * Adds a node, then puts the focus on its row. Opened from the checklist, the button that opened
+   * the dialog goes away with the step it belonged to, and the dialog's fallback would land on the
+   * checklist's next button — a keyboard user sent back up the page, away from what they made.
+   */
   createNode(): void {
-    openNodeCreateModal(this.modal, this.id()).afterClose.subscribe((created?: LBNode) => {
+    void openNodeCreateModal(this.dialogs, this.id()).closed.then((created) => {
       if (!created) return;
-      this.load();
+      this.load(() => afterNextRender(() => this.focusNode(created.id), { injector: this.injector }));
     });
   }
 
+  /** The new node's first action, else its row; the Nodes heading when the row is not there. */
+  private focusNode(id: string): void {
+    const root = this.host.nativeElement;
+    const row = Array.from(root.querySelectorAll<HTMLElement>('tr[data-node]')).find((tr) => tr.dataset['node'] === id);
+    const target = row?.querySelector<HTMLElement>('button:not([disabled])') ?? row ?? root.querySelector<HTMLElement>('#nodes-h');
+    if (!target) return;
+    if (!target.matches('button')) target.setAttribute('tabindex', '-1');
+    target.focus();
+  }
+
   addDomain(): void {
-    openDomainEditor(this.modal, this.project()!.id).afterClose.subscribe((created?: boolean) => {
+    void openDomainEditor(this.dialogs, this.project()!.id).closed.then((created) => {
       if (!created) return;
       this.load();
       // NO RE-CHECK. The answers are keyed by NAME, so a domain that has just been added simply
@@ -948,9 +1025,9 @@ export class ProjectDetailComponent implements OnChanges {
   }
 
   async deleteNode(n: LBNode): Promise<void> {
-    const ok = await confirmAction(this.modal, {
+    const ok = await confirm(this.dialogs, {
       title: `Delete node “${n.label}”?`,
-      message: 'Challenges stop being answered from it, and nothing is observed on it any more.',
+      message: 'Challenges stop being answered from it, and nothing is observed on it.',
       okText: 'Delete',
       danger: true,
     });
@@ -961,7 +1038,6 @@ export class ProjectDetailComponent implements OnChanges {
     });
   }
 
-
   /**
    * The observation switch, opened from the row rather than only from "Add domain" — a switch
    * that could only be set at creation would be a switch nobody could turn on for a domain they
@@ -969,16 +1045,16 @@ export class ProjectDetailComponent implements OnChanges {
    * the new setting immediately rather than after the next poll.
    */
   domainSettings(d: Domain): void {
-    openDomainSettings(this.modal, d).afterClose.subscribe((updated?: Domain) => {
+    void openDomainSettings(this.dialogs, d).closed.then((updated) => {
       if (!updated) return;
       this.load();
     });
   }
 
   async deleteDomain(d: Domain): Promise<void> {
-    const ok = await confirmAction(this.modal, {
+    const ok = await confirm(this.dialogs, {
       title: `Delete domain “${d.name}”?`,
-      message: 'Renewals for it stop being answerable as soon as this is done.',
+      message: 'Renewals for it stop being answerable at once.',
       okText: 'Delete',
       danger: true,
     });
@@ -1003,11 +1079,9 @@ export class ProjectDetailComponent implements OnChanges {
    */
   async deleteProject(p: Project): Promise<void> {
     if (!this.canAdmin() || this.deleting()) return;
-    const ok = await confirmAction(this.modal, {
+    const ok = await confirm(this.dialogs, {
       title: `Delete project “${p.name}”?`,
-      message:
-        'Its nodes and API keys go with it, and clients using those keys stop being able to ' +
-        'answer challenges. This cannot be undone.',
+      message: 'Deletes the project, its nodes and keys. Clients using those keys stop answering challenges. Cannot be undone.',
       okText: 'Delete',
       danger: true,
     });

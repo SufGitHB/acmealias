@@ -82,7 +82,7 @@
 
 - [x] 11.1 `docs/installation.md`: `ACME_STAFF_ADMIN_GROUPS`, its default, the prefix interplay, and that the identity provider's staff application should be restricted to the same group
 - [x] 11.2 `docs/troubleshooting.md`: the refusal screen — compare the groups it shows with the required ones; check the groups claim and `ACME_OIDC_GROUP_PREFIX`
-- [ ] 11.3 `docs/console-guide.md`: a short staff console section (where the link is, the four screens, that every look is in the staff log)
+- [x] 11.3 `docs/console-guide.md`: a short staff console section (where the link is, the four screens, that every look is in the staff log) — *section "Staff console": the link, the four screens and three drill-downs, the staff log and its five-minute merge, what it never shows*
 
 ## 12. After the console's first review
 

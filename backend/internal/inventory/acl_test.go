@@ -42,7 +42,7 @@ func TestIntegrationAListingShowsOnlyWhatTheGrantsReach(t *testing.T) {
 		}},
 	}
 
-	got, total, err := ListProjectsPage(ctx, db, sc, contractor, "", 50, 0)
+	got, total, err := ListProjectsPage(ctx, db, sc, contractor, "", store.ProjectsBySlug, 50, 0)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -72,7 +72,7 @@ func TestIntegrationAListingWithNoGrantsIsEmptyRatherThanRefused(t *testing.T) {
 	}
 
 	stranger := authz.Subject{AccountID: sc.AccountID()}
-	got, total, err := ListProjectsPage(ctx, db, sc, stranger, "", 50, 0)
+	got, total, err := ListProjectsPage(ctx, db, sc, stranger, "", store.ProjectsBySlug, 50, 0)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}

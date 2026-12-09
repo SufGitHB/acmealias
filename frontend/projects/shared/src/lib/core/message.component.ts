@@ -1,9 +1,10 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
 
 /** The shell's own two dead ends: an unknown route, and a route the user's roles do not cover. */
 @Component({
   selector: 'app-message',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `<h2>{{ heading }}</h2>
     <p>{{ detail }}</p>`,
 })

@@ -1,6 +1,6 @@
 import { Routes } from '@angular/router';
 import { MessageComponent, accountGuard } from '@acme/shared';
-import { teamAccountGuard, usableAccountGuard } from './features/accounts/account-kind.guard';
+import { usableAccountGuard } from './features/accounts/account-kind.guard';
 
 /**
  * The shell's routes.
@@ -17,7 +17,6 @@ import { teamAccountGuard, usableAccountGuard } from './features/accounts/accoun
  *
  *   accountGuard       no account is selected           → the picker (P19)
  *   usableAccountGuard the account is suspended         → the balance and checkout (C5)
- *   teamAccountGuard   a personal account has no such screen → the way to get one (C9, C11)
  *
  * `roleGuard` in core/ is used by no route, and is kept with its tests: what it checks — a named
  * role in the selected account — is still a thing, it is just not how any of these screens are
@@ -26,19 +25,27 @@ import { teamAccountGuard, usableAccountGuard } from './features/accounts/accoun
 export const routes: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'projects' },
   {
+    // Creating a team account. Outside the account guard as well: it needs no account selected,
+    // and it is one room with several doors (design C12) — the switcher, the picker and a personal
+    // account's settings all point here. Before the picker's `accounts`, which it would otherwise
+    // fall through to.
+    path: 'accounts/new',
+    loadComponent: () =>
+      import('./features/accounts/new-team-account.component').then((m) => m.NewTeamAccountComponent),
+  },
+  {
+    // The old address, for links and bookmarks that have it. A redirect keeps the query (`from`).
+    path: 'upgrade',
+    pathMatch: 'full',
+    redirectTo: 'accounts/new',
+  },
+  {
     // The shell a session with no account selected sees (design P19). Every session starts
     // there now, so this is the front door rather than an edge case, and it is deliberately
     // outside the account guard that sends people here.
     path: 'accounts',
     loadComponent: () =>
       import('./features/accounts/select-account.component').then((m) => m.SelectAccountComponent),
-  },
-  {
-    // Buying a team account. Outside the account guard as well: it needs no account selected,
-    // and it is one of the two doors into the same room (design C12) — the other is `Upgrade` in
-    // a personal account's navigation, which points here.
-    path: 'upgrade',
-    loadComponent: () => import('./features/accounts/upgrade.component').then((m) => m.UpgradeComponent),
   },
   {
     // The only screen a suspended account has. Guarded on selection but NOT on usability, for
@@ -76,8 +83,10 @@ export const routes: Routes = [
   },
   {
     // What administers the account: its members, their roles, and its credits (task 6.5).
+    // Both kinds have it (redesign-ui-idp-kit, "Navigation follows the selected account"): a personal
+    // account's settings are its Account tab and a pointer to team accounts.
     path: 'settings',
-    canActivate: [accountGuard, usableAccountGuard, teamAccountGuard],
+    canActivate: [accountGuard, usableAccountGuard],
     loadComponent: () => import('./features/settings/settings.component').then((m) => m.SettingsComponent),
   },
   {
@@ -104,7 +113,7 @@ export const routes: Routes = [
     component: MessageComponent,
     data: {
       // Forbidden means a grant would lift it, and this wording has to keep saying so: the other
-      // refusal — a screen this KIND of account does not have — is answered by the upgrade route
+      // refusal — a screen this KIND of account does not have — is answered by the team-account route
       // above, never here (design C11). It no longer mentions group membership, which granted
       // nothing after the identity-provider mapping was removed (C10).
       heading: 'Not available with your permissions',

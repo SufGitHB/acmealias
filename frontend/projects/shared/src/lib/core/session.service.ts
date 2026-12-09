@@ -2,6 +2,9 @@ import { computed, inject, Injectable, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Router } from '@angular/router';
 import { ApiService } from './api.service';
+import { API_ROOT } from './api-root';
+
+export { API_ROOT } from './api-root';
 import { firstValueFrom } from 'rxjs';
 
 /**
@@ -54,11 +57,27 @@ export interface Me {
    * anything server-side (config.Config.Monetized, store.Usable).
    */
   monetized: boolean;
+  /**
+   * Whether this person is staff (staff-activity D4): their identity-provider groups name one of the
+   * deployment's admin groups. The staff console's `/api/admin/me` sends it too, and is the only
+   * place where `false` changes the screen (the refusal screen).
+   */
+  staff?: boolean;
+  /**
+   * Where the staff console is, for staff only, and only when the deployment has one; null or
+   * absent for everybody else, who then see no trace of it (D5).
+   */
+  staffConsoleUrl?: string | null;
+  /** Staff console only: the admin groups that make a session staff, for the refusal screen. */
+  adminGroups?: string[];
 }
 
-/** Where the browser-side of the BFF sign-in starts; the backend 302s on to the IdP. */
-export const LOGIN_URL = '/api/v1/auth/login';
-export const LOGOUT_URL = '/api/v1/auth/logout';
+/** Where the browser-side of the BFF sign-in starts under an API root; the backend 302s on to the IdP. */
+export const loginUrl = (root: string) => `${root}/auth/login`;
+export const logoutUrl = (root: string) => `${root}/auth/logout`;
+/** The customer console's, kept for callers that name them directly. */
+export const LOGIN_URL = loginUrl('/api/v1');
+export const LOGOUT_URL = logoutUrl('/api/v1');
 
 const RETURN_TO = 'acmeservice.returnTo';
 
@@ -71,8 +90,9 @@ export class SessionService {
   private readonly http = inject(HttpClient);
   private readonly router = inject(Router);
   private readonly api = inject(ApiService);
+  private readonly root = inject(API_ROOT);
 
-  /** Null until `/api/v1/me` has answered. */
+  /** Null until `/me` (under the API root) has answered. */
   readonly me = signal<Me | null>(null);
 
   /**
@@ -114,11 +134,11 @@ export class SessionService {
    */
   async load(): Promise<void> {
     try {
-      const me = await firstValueFrom(this.http.get<Me>('/api/v1/me'));
+      const me = await firstValueFrom(this.http.get<Me>(`${this.root}/me`));
       this.me.set(me);
       // Every account-scoped request names its account in the path, so the client has to know
-      // which one before it can make any of them.
-      this.api.setAccount(me.selectedAccountId);
+      // which one before it can make any of them. The staff console's /me has none.
+      this.api.setAccount(me.selectedAccountId ?? null);
     } catch {
       this.checked.set(true);
       return;
@@ -131,12 +151,12 @@ export class SessionService {
   /** Remembers where the user wanted to be, then hands the browser to the backend's login route. */
   signIn(): void {
     remember(currentUrl());
-    location.assign(LOGIN_URL);
+    location.assign(loginUrl(this.root));
   }
 
   signOut(): void {
     remember(null);
-    location.assign(LOGOUT_URL);
+    location.assign(logoutUrl(this.root));
   }
 
   /** After sign-in the backend redirects to `/`; this puts the user back on their deep link. */

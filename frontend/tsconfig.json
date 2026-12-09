@@ -13,15 +13,12 @@
      * which nothing here wants.
      */
     /*
-     * baseUrl is not decorative. Both applications extend this file from
-     * projects/<app>/, and a `paths` entry inherited through `extends` is
-     * resolved against the INHERITING file unless a baseUrl pins it — without
-     * this line the bundler looks for the library under projects/console/projects/
-     * and reports only "Could not resolve @acme/shared".
+     * No baseUrl (TypeScript 6 deprecates it). Without one, a `paths` entry resolves against the
+     * file that DECLARES it, this one, even when an app's tsconfig inherits it through `extends`,
+     * so the leading "./" pins the library to the workspace root as baseUrl used to.
      */
-    "baseUrl": ".",
     "paths": {
-      "@acme/shared": ["projects/shared/src/public-api.ts"]
+      "@acme/shared": ["./projects/shared/src/public-api.ts"]
     },
     "strict": true,
     "noImplicitOverride": true,

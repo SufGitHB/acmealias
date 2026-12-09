@@ -1,7 +1,7 @@
 <!--
   The frame is <app-shell>, shared with the staff console (projects/shared/src/lib/ui/shell).
   What is written here is only what a CUSTOMER's chrome holds and a member of staff's does not:
-  the account switcher, the user menu, the low-balance strip, and the session-expired modal.
+  the account switcher, the user menu, the banners, and the session-expired dialog.
 
   The two projected wrappers are unconditional and their CONTENTS are what the `@if` guards. A
   control-flow block placed directly around a projected element is a node the compiler has to
@@ -33,36 +33,42 @@
   <div shellIdentity class="identity">
     @if (session.me(); as me) {
       <!--
-        Always rendered, including for the user who has only their personal account — inert then,
-        showing that account with nothing to open, so the bar does not change shape the day a
-        second one is bought (design C12).
+        Always rendered, including for the user who has only their personal account, so the bar
+        does not change shape the day a second one is added (design C12).
       -->
       <app-account-switcher />
-      <button class="account" nz-button nzType="text" nz-dropdown [nzDropdownMenu]="account">
-        <span nz-icon nzType="user"></span>
-        {{ me.displayName }}
-        <span nz-icon nzType="down"></span>
-      </button>
-      <nz-dropdown-menu #account="nzDropdownMenu">
-        <ul nz-menu>
-          <li nz-menu-item nzDisabled>
-            <div>
-              <!--
-                Roles are held IN THE SELECTED ACCOUNT now and are named by whoever owns it; the
-                identity-provider groups that used to grant them are printed nowhere any more,
-                because they grant nothing (design C10).
-              -->
-              <div>{{ me.displayName }}</div>
-              <div class="ac-hint">{{ me.roles.join(', ') || 'no roles in this account' }}</div>
-            </div>
-          </li>
-          <li nz-menu-divider></li>
-          <li nz-menu-item tabindex="0" (click)="session.signOut()" (keydown.enter)="session.signOut()">
-            <span nz-icon nzType="logout"></span>
-            Sign out
-          </li>
-        </ul>
-      </nz-dropdown-menu>
+      <app-menu class="user-menu" triggerClass="ghost user-trigger" [label]="me.displayName + ', user menu'">
+        <span trigger class="who">
+          <app-avatar [name]="me.displayName" />
+          <span class="who-name">{{ me.displayName }}</span>
+        </span>
+        <!-- Who this is, not an item: text in the ordinary inks, out of the arrow-key order. -->
+        <div class="menu-me">
+          <strong>{{ me.displayName }}</strong>
+          @if (rolesHere().length) {
+            <span class="roles">
+              @for (r of rolesHere(); track r) {
+                <span class="kit-pill">{{ r }}</span>
+              }
+            </span>
+          } @else if (accounts.current()?.kind === 'team') {
+            <span class="kit-hint">No role in this account</span>
+          }
+        </div>
+        <div role="separator"></div>
+        <!-- Staff only, and absent rather than disabled for everybody else (staff-activity D5). -->
+        @if (me.staffConsoleUrl; as url) {
+          <a role="menuitem" class="staff" [href]="url" target="_blank" rel="noopener"><app-icon name="shield" />Staff console<app-icon class="ext" name="external-link" /></a>
+          <div role="separator"></div>
+        }
+        <!-- One item, offering the other mode (owner): what is on screen needs no naming. -->
+        @if (theme.mode() === 'dark') {
+          <button type="button" role="menuitem" (click)="theme.toggle()"><app-icon name="sun" />Light mode</button>
+        } @else {
+          <button type="button" role="menuitem" (click)="theme.toggle()"><app-icon name="moon" />Dark mode</button>
+        }
+        <button type="button" role="menuitem" (click)="session.signOut()"><app-icon name="logout" />Sign out</button>
+      </app-menu>
     }
   </div>
 
@@ -73,28 +79,21 @@
         yet, so every listing below is empty — correctly, and in a way that reads as "this account
         has nothing in it" rather than as "you cannot see into it". This is the only thing on the
         screen that tells them the difference, and it names the remedy rather than the lack.
+        Info, not warn: a neutral fact about an account somebody has just joined.
       -->
-      <div class="no-role">
-        <div class="ac-page no-role-inner">
-          <span nz-icon nzType="lock"></span>
-          You are a member of {{ account.name }} and have not been given a role yet, so there is
-          nothing here for you to see. An administrator of this account can assign you one.
-        </div>
-      </div>
+      <p class="kit-msg info banner">
+        <app-icon name="lock" />
+        <span>No role in {{ account.name }} yet, so there is nothing to see. An administrator can assign you one.</span>
+      </p>
     }
     @if (lowBalance(); as account) {
       <!-- Before zero, not at it (task 6.10). It names the amount and the consequence, because
-           "low balance" without either is a colour rather than a warning. It spans the window
-           rather than the content column: a warning set inside the page reads as a paragraph of
-           the page, and this is a condition of the account. -->
-      <div class="low-balance">
-        <div class="ac-page low-balance-inner">
-          <span nz-icon nzType="wallet"></span>
-          {{ account.name }} has {{ account.credits }} EUR left. At zero this account stops and
-          certificates stop renewing.
-          <a routerLink="/settings">Add credit</a>
-        </div>
-      </div>
+           "low balance" without either is a colour rather than a warning. -->
+      <p class="kit-msg warn banner">
+        <app-icon name="wallet" />
+        <span>{{ account.name }} has {{ account.credits }} EUR left. At zero, certificates stop renewing.</span>
+        <a routerLink="/settings">Add credit</a>
+      </p>
     }
   </div>
 
@@ -108,18 +107,6 @@
   }
 </app-shell>
 
-<nz-modal
-  [nzVisible]="session.expired()"
-  nzTitle="Your session has expired"
-  [nzClosable]="false"
-  [nzMaskClosable]="false"
-  [nzCancelText]="null"
-  nzOkText="Sign in again"
-  (nzOnOk)="session.signIn()"
->
-  <ng-container *nzModalContent>
-    <p>You were signed out, so the last request was not carried out. Sign in again to continue where you were.</p>
-  </ng-container>
-</nz-modal>
+<!-- The session-expired prompt is a kit dialog opened from the component (see the constructor). -->
 
 }

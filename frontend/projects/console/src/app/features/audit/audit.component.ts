@@ -1,265 +1,918 @@
-import { Component, inject, OnInit, signal } from '@angular/core';
-import { DatePipe, JsonPipe } from '@angular/common';
+import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, DestroyRef, effect, ElementRef, inject, LOCALE_ID, OnInit, signal, untracked, viewChild } from '@angular/core';
+import { DatePipe, NgTemplateOutlet, formatDate } from '@angular/common';
+import { ActivatedRoute, ParamMap, Router, RouterLink } from '@angular/router';
+import { firstValueFrom } from 'rxjs';
 import { FormsModule } from '@angular/forms';
-import { NzButtonModule } from 'ng-zorro-antd/button';
-import { NzCollapseModule } from 'ng-zorro-antd/collapse';
-import { NzDatePickerModule } from 'ng-zorro-antd/date-picker';
-import { NzIconModule } from 'ng-zorro-antd/icon';
-import { NzInputModule } from 'ng-zorro-antd/input';
-import { NzSelectModule } from 'ng-zorro-antd/select';
-import { NzTableModule, NzTableQueryParams } from 'ng-zorro-antd/table';
-import { NzTagModule } from 'ng-zorro-antd/tag';
-import { ApiService, AuditEntry, PageHeaderComponent, apiErrorMessage } from '@acme/shared';
+import { ApiService, AuditEntry, Project, Icon, OffsetPaging, PageHeaderComponent, Pager, Tooltip, apiErrorMessage, roleLabel } from '@acme/shared';
+import { Member, Role } from '../roles/roles.models';
+import { ACTION_GROUPS, OBJECT_TYPES, eventLabel, fieldLabel, isInternalField, objectIcon, objectTypeLabel } from './audit-vocab';
+
+/** One line of an entry's expanded state: a field, its value, and for an update what it was. */
+interface FieldRow {
+  key: string;
+  label: string;
+  value: string;
+  before?: string;
+  changed: boolean;
+  /** Bookkeeping (ids, prefixes, kinds): shown only with "All fields", unless it changed. */
+  internal: boolean;
+  /** A project id, rendered as a link to the project. */
+  projectId?: string;
+  /** A project that no longer exists: said muted. */
+  gone?: boolean;
+}
+
+/** What a row is about: its name, and for a key the id beside it and whether it is a system key. */
+interface Subject {
+  text: string;
+  full: string;
+  /** Machine-made names (a challenge record's label, a key without a note): muted monospace. */
+  mono: boolean;
+  /** A key's identifier after its note, muted monospace. */
+  suffix?: string;
+  system?: boolean;
+}
+
+/** The filters, as they travel in the URL: `?action=apikey.revoke&project=…`. */
+const QUERY = {
+  from: 'from',
+  to: 'to',
+  projectId: 'project',
+  action: 'action',
+  actor: 'actor',
+  objectType: 'object',
+  actionClass: 'class',
+} as const;
+type FilterKey = keyof typeof QUERY;
+
 /** 19.6 — the audit trail: a date range, the field filters, and a page at a time. */
 @Component({
   selector: 'app-audit',
-  imports: [
-    FormsModule,
-    DatePipe,
-    JsonPipe,
-    PageHeaderComponent,
-    NzButtonModule,
-    NzCollapseModule,
-    NzDatePickerModule,
-    NzIconModule,
-    NzInputModule,
-    NzSelectModule,
-    NzTableModule,
-    NzTagModule,
-  ],
+  imports: [FormsModule, RouterLink, DatePipe, NgTemplateOutlet, PageHeaderComponent, Icon, Pager, Tooltip],
   template: `
-    <app-page-header [crumbs]="[{ label: 'Audit log' }]" title="Audit log" [subtitle]="subtitle()" />
+    <app-page-header title="Audit log" [subtitle]="subtitle()" />
 
-    <div class="ac-filters">
-      <nz-range-picker
-        name="range"
-        [(ngModel)]="range"
-        (ngModelChange)="reload()"
-        [nzAllowClear]="true"
-        [nzPlaceHolder]="['From', 'To']"
-      />
-
-      <input nz-input class="short" name="actor" [(ngModel)]="actor" placeholder="Actor" autocomplete="off" />
-      <input
-        nz-input
-        class="short"
-        name="action"
-        [(ngModel)]="action"
-        placeholder="Action, e.g. project.create"
-        autocomplete="off"
-      />
-      <nz-select
-        class="short"
-        name="objectType"
-        [(ngModel)]="objectType"
-        (ngModelChange)="reload()"
-        [nzAllowClear]="true"
-        nzPlaceHolder="Object type"
-      >
-        @for (t of objectTypes; track t) {
-          <nz-option [nzValue]="t" [nzLabel]="t" />
-        }
-      </nz-select>
-      <nz-select
-        class="short"
-        name="actionClass"
-        [(ngModel)]="actionClass"
-        (ngModelChange)="reload()"
-        [nzAllowClear]="true"
-        nzPlaceHolder="Action class"
-      >
-        <nz-option nzValue="config" nzLabel="config — the setup" />
-        <nz-option nzValue="credential" nzLabel="credential — keys and sessions" />
-      </nz-select>
-      <input
-        nz-input
-        class="tiny"
-        name="projectId"
-        [(ngModel)]="projectId"
-        placeholder="Project ID"
-        inputmode="numeric"
-        autocomplete="off"
-      />
-
-      <button nz-button nzType="primary" (click)="reload()">
-        <span nz-icon nzType="filter"></span>
-        Apply
+    <section class="kit-card flush">
+      <!-- On a narrow screen the filters fold behind one button, so the first screen shows entries. -->
+      <button type="button" class="ghost filters-toggle" [attr.aria-expanded]="filtersOpen()" (click)="filtersOpen.set(!filtersOpen())">
+        <app-icon name="filter" /> Filters{{ activeCount() ? ' (' + activeCount() + ')' : '' }}
+        <app-icon [name]="filtersOpen() ? 'chevron-up' : 'chevron-down'" />
       </button>
-      <button nz-button nzType="text" (click)="clear()">Clear</button>
-    </div>
 
-    @if (error(); as msg) {
-      <p class="ac-error">{{ msg }}</p>
-    }
+      <form class="kit-toolbar filters" [class.open]="filtersOpen()" (ngSubmit)="reload()">
+        <!-- Dates go over as the native input's own YYYY-MM-DD. The service reads a bare date at
+             the START of that day for from and at the END of it for to, which is what an operator
+             naming a day means — and it keeps the browser's timezone out of a filter expressed in
+             local days. Each bound works alone. -->
+        <label>From<input type="date" name="from" [(ngModel)]="from" (change)="reload()" /></label>
+        <label>To<input type="date" name="to" [(ngModel)]="to" (change)="reload()" /></label>
+        <label>Project
+          <select name="projectId" [(ngModel)]="projectId" (ngModelChange)="reload()">
+            <option value="">Any</option>
+            @for (p of projects(); track p.id) {
+              <option [value]="p.id">{{ p.slug }}</option>
+            }
+          </select>
+        </label>
+        <!-- Chosen from the vocabulary rather than typed: a typo'd action returns an empty page that
+             reads as "nothing happened" — the one answer an audit screen must never give by accident. -->
+        <label>Event
+          <select name="action" [(ngModel)]="action" (ngModelChange)="reload()">
+            <option value="">Any</option>
+            @for (g of actionGroups; track g.label) {
+              <optgroup [label]="g.label">
+                @for (a of g.actions; track a.value) {
+                  <option [value]="a.value">{{ a.label }}</option>
+                }
+              </optgroup>
+            }
+          </select>
+        </label>
+        <label>Actor<input name="actor" [(ngModel)]="actor" placeholder="e.g. kim" autocomplete="off" (change)="reload()" /></label>
 
-    <nz-table
-      class="ac-table"
-      nzSize="small"
-      nzBordered
-      [nzData]="entries()"
-      [nzLoading]="loading()"
-      [nzFrontPagination]="false"
-      [nzTotal]="total()"
-      [nzPageIndex]="pageIndex()"
-      [nzPageSize]="pageSize()"
-      [nzPageSizeOptions]="[25, 50, 100, 250]"
-      [nzShowSizeChanger]="true"
-      [nzShowTotal]="rangeTemplate"
-      nzNoResult="No audit entry matches these filters."
-      (nzQueryParams)="onQueryParams($event)"
-    >
-      <thead>
-        <tr>
-          <th nzWidth="14rem">When</th>
-          <th nzWidth="16rem">Actor</th>
-          <th nzWidth="8rem">Action</th>
-          <th>Object</th>
-          <th nzWidth="7rem">Project</th>
-          <th nzWidth="22rem">Detail</th>
-        </tr>
-      </thead>
-      <tbody>
-        @for (e of entries(); track e.id) {
-          <tr>
-            <td class="ac-nowrap">{{ e.occurredAt | date: 'medium' }}</td>
-            <td>
-              {{ e.actorName || e.actorSubject || 'unknown' }}
-              <div class="ac-hint">{{ e.actorRoles.join(', ') || e.actorSource }}</div>
-            </td>
-            <td><nz-tag>{{ e.action }}</nz-tag></td>
-            <td>{{ e.objectType }} {{ e.objectLabel }}</td>
-            <td>{{ e.projectId ?? '—' }}</td>
-            <td>
-              <nz-collapse nzGhost nzAccordion>
-                <nz-collapse-panel nzHeader="before / after">
-                  <pre class="ac-mono">{{ e.before | json }}</pre>
-                  <pre class="ac-mono">{{ e.after | json }}</pre>
-                </nz-collapse-panel>
-              </nz-collapse>
-            </td>
-          </tr>
+        <div class="kit-actions end">
+          <button type="button" class="ghost" [attr.aria-expanded]="more()" (click)="more.set(!more())">
+            <app-icon [name]="more() ? 'chevron-up' : 'chevron-down'" />
+            More{{ !more() && extraCount() ? ' (' + extraCount() + ')' : '' }}
+          </button>
+          <!-- Hidden, not removed, while nothing is set: its space stays, so nothing beside it moves. -->
+          <button type="button" class="ghost" [class.unset]="!activeCount()" [attr.aria-hidden]="!activeCount()" [tabindex]="activeCount() ? 0 : -1" (click)="clear()">Clear</button>
+        </div>
+
+        @if (more()) {
+          <div class="extra">
+          <!-- Both are chosen from a fixed list rather than typed: the API rejects an unknown
+               action class with a 400, and a typo'd object type returns an empty page. -->
+          <label>Object
+            <select name="objectType" [(ngModel)]="objectType" (ngModelChange)="reload()">
+              <option [ngValue]="null">Any</option>
+              @for (t of objectTypes; track t.value) {
+                <option [ngValue]="t.value">{{ t.label }}</option>
+              }
+            </select>
+          </label>
+          <label>Class
+            <select name="actionClass" [(ngModel)]="actionClass" (ngModelChange)="reload()">
+              <option [ngValue]="null">Any</option>
+              <option ngValue="config">Setup</option>
+              <option ngValue="credential">Credentials and people</option>
+            </select>
+          </label>
+          </div>
         }
-      </tbody>
-    </nz-table>
+      </form>
 
-    <ng-template #rangeTemplate let-range="range" let-total>
-      {{ range[0] }}–{{ range[1] }} of {{ total }}
+      @if (error(); as msg) {
+        <p class="kit-msg bad in-card" role="alert">{{ msg }}</p>
+      }
+
+      <!-- While the result spans pages, the table area keeps the height of a full page, so the pager
+           does not ride up on the last one. A one-page result is as tall as its rows. -->
+      <div class="kit-table-scroll" [attr.aria-busy]="paging.loading()"
+        [style.min-height.px]="paging.total() > paging.size() ? fullPage() : null">
+        <table #table class="kit-table kit-table-stack log">
+          <colgroup>
+            <col style="width: 8.5rem" />
+            <col style="width: 14rem" />
+            <col />
+            <col class="actions-1" />
+          </colgroup>
+          <thead>
+            <tr>
+              <th scope="col">When</th>
+              <th scope="col">Actor</th>
+              <th scope="col">Event</th>
+              <th scope="col"><span class="visually-hidden">Details</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <!-- Every row is one line high (two when stacked), whatever it carries: a role, a project,
+                 a long name all clip on their line, so a page of entries is a fixed height. -->
+            @for (e of paging.items(); track e.id) {
+              <tr [class.open]="opened() === e.id">
+                <td class="kit-nowrap when" [appTooltip]="(e.occurredAt | date: 'medium') ?? ''">{{ e.occurredAt | date: 'MMM d, HH:mm' }}</td>
+                <!-- The name, and after it the roles it acted with — only when there are any. -->
+                <td class="actor">
+                  <span class="line">
+                    <span class="name" [appTooltip]="e.actorSubject ?? ''">{{ actorLabel(e) }}</span>
+                    @if (actorRoles(e); as roles) {
+                      <span class="kit-hint roles" [appTooltip]="e.actorRoles.join(', ')">· {{ roles }}</span>
+                    }
+                  </span>
+                </td>
+                <!-- What happened, in one column: an icon for the kind of object, the event in words
+                     (the identifier in the tooltip), the object, and the project it is in. Stacked on
+                     a narrow screen this is the card's title, and when and who follow on one muted line. -->
+                <td class="event-cell">
+                  <div class="event">
+                    <span class="what" [appTooltip]="e.action">
+                      <app-icon [name]="icon(e.objectType)" [label]="typeLabel(e.objectType)" />
+                      {{ eventLabel(e.action, e.before) }}
+                    </span>
+                    <span class="object">
+                      @if (subject(e); as s) {
+                        @if (s.mono) {
+                          <span class="kit-mono kit-hint name" [appTooltip]="s.full">@for (p of breaks(s.text); track $index) {{{ p }}<wbr />}</span>
+                        } @else {
+                          <strong class="name" [appTooltip]="s.full">@for (p of breaks(s.text); track $index) {{{ p }}<wbr />}</strong>
+                        }
+                        @if (s.suffix) {
+                          <span class="kit-mono kit-hint suffix">{{ s.suffix }}</span>
+                        }
+                        @if (s.system) {
+                          <span class="kit-pill" appTooltip="System key: belongs to the account, not a project">system</span>
+                        }
+                      } @else {
+                        <span class="kit-mono kit-hint name" [appTooltip]="e.objectLabel">{{ shortId(e.objectLabel) }}</span>
+                      }
+                      <!-- The project, unless the Project filter already says it. -->
+                      @if (whereShown(e); as pid) {
+                        <span class="kit-hint where">in <ng-container *ngTemplateOutlet="whereTpl; context: { $implicit: e, pid: pid }" /></span>
+                      }
+                    </span>
+                  </div>
+                  <!-- Stacked, the project joins this muted line, so the title line is the subject's alone. -->
+                  <span class="kit-hint sub">{{ e.occurredAt | date: 'MMM d, HH:mm' }} · {{ actorLabel(e) }}@if (whereShown(e); as pid) { · <ng-container *ngTemplateOutlet="whereTpl; context: { $implicit: e, pid: pid }" />}</span>
+                </td>
+                <td class="detail">
+                  <button type="button" class="icon-btn" [attr.aria-expanded]="opened() === e.id"
+                    [attr.aria-label]="'Details of ' + eventLabel(e.action, e.before)" appTooltip="Details"
+                    (click)="toggle(e.id)">
+                    <app-icon [name]="opened() === e.id ? 'chevron-up' : 'chevron-down'" />
+                  </button>
+                </td>
+              </tr>
+              @if (opened() === e.id) {
+                <tr class="diff">
+                  <td colspan="4">
+                    <!-- One panel of fields: what it was created with, what was deleted, or for a
+                         change every field with the changed ones marked and their old value beside.
+                         The bookkeeping (ids, prefixes, kinds) waits behind "All fields". -->
+                    <div class="panel">
+                      <span class="kit-hint heading">{{ panelHeading(e) }}</span>
+                      @if (fields(e); as rows) {
+                        @if (rows.length) {
+                          <dl class="kit-dl">
+                            @for (f of rows; track f.key) {
+                              @if (allFields() || !f.internal || f.changed) {
+                                <dt [class.changed]="f.changed">{{ f.label }}</dt>
+                                <dd [class.changed]="f.changed" [class.kit-mono]="f.internal" [class.kit-hint]="f.gone">
+                                  @if (f.changed && f.before !== undefined) {
+                                    <span class="old">{{ f.before }}</span> →
+                                  }
+                                  @if (f.projectId) {
+                                    <a [routerLink]="['/projects', f.projectId]">{{ f.value }}</a>
+                                  } @else {
+                                    {{ f.value }}
+                                  }
+                                </dd>
+                              }
+                            }
+                            @if (allFields() && e.requestId) {
+                              <dt>Request</dt>
+                              <dd class="kit-mono">{{ e.requestId }}</dd>
+                            }
+                          </dl>
+                        } @else {
+                          <span class="kit-hint">No recorded fields.</span>
+                        }
+                        <p class="kit-hint meta">
+                          @if (e.clientIp) {
+                            <span>From <span class="kit-mono">{{ e.clientIp }}</span></span>
+                          }
+                          @if (hasHidden(e, rows)) {
+                            <button type="button" class="ghost small" [attr.aria-pressed]="allFields()" (click)="allFields.set(!allFields())">
+                              All fields <app-icon [name]="allFields() ? 'chevron-up' : 'chevron-down'" />
+                            </button>
+                          }
+                        </p>
+                      }
+                    </div>
+                  </td>
+                </tr>
+              }
+            } @empty {
+              <tr>
+                <td colspan="4" class="kit-empty">{{ paging.loading() ? '\u00a0' : 'No entry matches these filters.' }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <!-- No band under a table with nothing in it: the empty row already says so (review round 5). -->
+      @if (paging.total() > 0) {
+        <div class="kit-table-foot">
+          <app-pager [paging]="paging" />
+        </div>
+      }
+    </section>
+
+    <!-- A project by name: a live one filters to it; a deleted one is said muted, by the name the log
+         recorded for it when there is one. -->
+    <ng-template #whereTpl let-e let-pid="pid">
+      @if (projectSlug(pid); as slug) {
+        <button type="button" class="link-btn" [appTooltip]="'Only ' + slug" (click)="filterProject(pid)">{{ slug }}</button>
+      } @else {
+        <span class="gone" [class.kit-mono]="!projectsKnown()" [appTooltip]="pid">{{ projectsKnown() ? (goneName(pid) ?? 'deleted project') : pid.slice(0, 8) }}</span>
+      }
     </ng-template>
   `,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     `
-      .short {
-        width: 12rem;
+      .filters {
+        align-items: flex-end;
       }
-      .tiny {
-        width: 7rem;
+      /* Every filter is the same stack — label text, then a control of one height — whether the
+         control is an input or a select, so all labels sit on one line. */
+      .filters label {
+        flex: 1 1 8.5rem;
+        max-width: 13rem;
+        margin: 0;
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-1);
       }
-      pre {
-        margin: 0.25rem 0;
-        white-space: pre-wrap;
-        max-height: 14rem;
-        overflow: auto;
+      .filters label > :is(input, select) {
+        width: 100%;
+        height: 2.25rem;
+        margin: 0;
+      }
+      .filters .end {
+        flex: 1 0 auto;
+        justify-content: flex-end;
+      }
+      .filters .unset {
+        visibility: hidden;
+      }
+      /* The extra filters open as their own row under the first, so nothing in the first row moves. */
+      .filters .extra {
+        flex: 1 0 100%;
+        display: flex;
+        flex-wrap: wrap;
+        gap: inherit;
+      }
+      .filters-toggle {
+        display: none;
+      }
+      @media (max-width: 48rem) {
+        .filters-toggle {
+          display: flex;
+          width: 100%;
+          justify-content: flex-start;
+          border-radius: 0;
+          border-bottom: 1px solid var(--color-border);
+        }
+        .filters-toggle > app-icon:last-child {
+          margin-left: auto;
+        }
+        .filters:not(.open) {
+          display: none;
+        }
+        .filters label {
+          max-width: none;
+        }
+      }
+      .in-card {
+        margin: var(--space-3) var(--space-4) 0;
+      }
+      /* One line per cell: whatever does not fit clips, so every row has the same height. */
+      .log tbody > tr:not(.diff) > td {
+        white-space: nowrap;
+        overflow: hidden;
+        height: 3rem;
+        box-sizing: border-box;
+      }
+      .actor .line {
+        display: flex;
+        align-items: baseline;
+        gap: var(--space-1);
+        min-width: 0;
+      }
+      .actor .name {
+        flex: 0 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .actor .roles {
+        flex: 0 1000 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      /* The event cell has its own two columns: the event in a fixed slot, so every object name
+         starts at the same x and the eye can run down them; the project sits beside the name. */
+      .event {
+        display: grid;
+        grid-template-columns: 12rem minmax(0, 1fr);
+        column-gap: var(--space-3);
+        align-items: center;
+      }
+      .event .what {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-2);
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .event .what app-icon {
+        color: var(--color-text-muted);
+        flex: none;
+      }
+      .event .object {
+        display: flex;
+        align-items: baseline;
+        gap: var(--space-2);
+        min-width: 0;
+      }
+      .event .object > .name {
+        font-weight: 500;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .event .object > .kit-pill {
+        align-self: center;
+      }
+      .event .object > :not(.name) {
+        flex: none;
+      }
+      /* One line on a wide screen: Chromium breaks at a <wbr> even under nowrap, so they are taken
+         out here and put back when stacked. */
+      .event .object > .name > wbr {
+        display: none;
+      }
+      .event-cell .sub {
+        display: none;
+      }
+      .gone {
+        font-style: italic;
+      }
+      @media (max-width: 37.5rem) {
+        /* Stacked: the event is the card's title, when and who one muted line under it — no labels. */
+        .log tbody > tr:not(.diff) {
+          position: relative;
+          padding-right: var(--space-8);
+        }
+        .log tbody > tr:not(.diff) > td {
+          height: auto;
+        }
+        .log td.when,
+        .log td.actor {
+          display: none;
+        }
+        td.detail {
+          position: absolute;
+          top: 50%;
+          right: var(--space-3);
+          transform: translateY(-50%);
+        }
+        .event {
+          display: flex;
+          align-items: center;
+          gap: var(--space-2);
+          min-width: 0;
+          height: 1.5rem;
+        }
+        .event .object {
+          align-items: center;
+        }
+        .event .what {
+          flex: none;
+        }
+        .event .where {
+          display: none;
+        }
+        .sub .link-btn {
+          font-size: inherit;
+        }
+        .event .object {
+          flex: 1 1 auto;
+        }
+        /* The subject wraps rather than clipping at a third of its name: whole onto the next line when
+           it does not fit beside the event, then at its dots and slashes (breaks()). */
+        .log tbody > tr:not(.diff) > td.event-cell {
+          white-space: normal;
+        }
+        .event {
+          flex-wrap: wrap;
+          height: auto;
+          min-height: 1.5rem;
+          row-gap: 0;
+        }
+        .event .object > .name {
+          overflow: visible;
+          overflow-wrap: anywhere;
+        }
+        .event .object > .name > wbr {
+          display: inline;
+        }
+        .event-cell .sub {
+          display: block;
+          white-space: nowrap;
+          height: 1.25rem;
+          line-height: 1.25rem;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+      }
+      .detail {
+        text-align: right;
+      }
+      tr.open td {
+        border-bottom-color: transparent;
+      }
+      tr.diff td,
+      tr.diff:hover td {
+        background: var(--color-surface-sunken);
+      }
+      .panel .heading {
+        display: block;
+        margin-bottom: var(--space-2);
+      }
+      .panel .kit-dl {
+        font-size: var(--font-size-s);
+      }
+      .panel .changed {
+        color: var(--tone-info);
+        font-weight: 600;
+      }
+      .panel .old {
+        color: var(--color-text-muted);
+        font-weight: 400;
+        text-decoration: line-through;
+      }
+      .panel .meta {
+        display: flex;
+        align-items: center;
+        gap: var(--space-3);
+        margin: var(--space-3) 0 0;
+        font-size: var(--font-size-xs);
+      }
+      .panel .meta button {
+        margin-left: auto;
+        min-height: 0;
+        padding: var(--space-1) var(--space-2);
+        font-size: var(--font-size-xs);
       }
     `,
   ],
 })
 export class AuditComponent implements OnInit {
   private readonly api = inject(ApiService);
+  private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
+  private readonly locale = inject(LOCALE_ID);
+  private readonly destroyRef = inject(DestroyRef);
 
-  readonly entries = signal<AuditEntry[]>([]);
-  readonly total = signal(0);
-  readonly pageIndex = signal(1);
-  readonly pageSize = signal(50);
-  readonly loading = signal(false);
-  readonly error = signal<string | null>(null);
-
-  /** `[from, to]`, as the range picker hands it over; empty when cleared. */
-  range: Date[] = [];
+  /** Two dates as the native inputs give them, YYYY-MM-DD; empty when unset. */
+  from = '';
+  to = '';
   actor = '';
   action = '';
   projectId = '';
-  /** Both are chosen from a fixed list rather than typed: the API rejects an unknown
-      action class with a 400, and a typo'd object type returns an empty page that reads
-      as "nothing happened" — the one answer an audit screen must never give by accident. */
   objectType: string | null = null;
   actionClass: string | null = null;
 
-  /** authz.Object* in backend/internal/authz/vocab.go — the values stored in object_type. */
-  readonly objectTypes = ['project', 'load_balancer', 'lb_node', 'domain', 'alias', 'api_key', 'session'];
+  /** Whether the two less used filters show. Starts closed; Clear leaves it as it is. */
+  protected readonly more = signal(false);
+  /** Below 48rem the filters are behind a toggle; above it they always show. */
+  protected readonly filtersOpen = signal(false);
 
-  readonly subtitle = () => {
-    const n = this.total();
+  readonly objectTypes = OBJECT_TYPES;
+  protected readonly actionGroups = ACTION_GROUPS;
+  protected readonly eventLabel = eventLabel;
+  protected readonly icon = objectIcon;
+  protected readonly typeLabel = objectTypeLabel;
+
+  readonly paging = new OffsetPaging<AuditEntry>((limit, offset) => this.api.list<AuditEntry>('/audit', this.params(limit, offset)), 50);
+
+  readonly error = computed(() => {
+    const err = this.paging.error();
+    return err ? apiErrorMessage(err) : null;
+  });
+
+  /** Kept in a signal so the subtitle changes with the filters that were last applied. */
+  private readonly applied = signal(false);
+
+  readonly subtitle = computed(() => {
+    const n = this.paging.total();
     const rows = n === 1 ? '1 entry' : `${n.toLocaleString()} entries`;
-    return this.filtered() ? `${rows} matching the current filters` : `${rows} recorded`;
-  };
+    return this.applied() ? `${rows} matching` : rows;
+  });
+
+  /** The account's projects, so the Project column and filter speak slugs rather than ids. */
+  protected readonly projects = signal<Project[]>([]);
+  /** Until the projects are in, an unknown id is not yet a deleted project. */
+  protected readonly projectsKnown = signal(false);
+  private readonly slugs = computed(() => new Map(this.projects().map((p) => [p.id, p.slug])));
+  protected projectSlug(id: string): string | undefined {
+    return this.slugs().get(id);
+  }
+
+  /**
+   * The roster and the roles of a team account, so a member entry names the person rather than
+   * their identity-provider subject, and a roleId reads as the role. A personal account answers
+   * these with a refusal, and the entries then show the shortened identifiers.
+   */
+  private readonly members = signal<Member[]>([]);
+  private readonly roles = signal<Role[]>([]);
+
+  /** The one entry whose details are open, as a full-width row under it. */
+  protected readonly opened = signal<string | null>(null);
+  /** Whether the open entry shows its bookkeeping fields too. Closed again for the next entry. */
+  protected readonly allFields = signal(false);
+  protected toggle(id: string): void {
+    this.allFields.set(false);
+    this.opened.update((cur) => (cur === id ? null : id));
+  }
+
+  private readonly table = viewChild<ElementRef<HTMLTableElement>>('table');
+  /** The height of a full page of rows, measured when one is on screen with nothing open. */
+  protected readonly fullPage = signal<number | null>(null);
+  private measuredSize = 0;
+
+  /** Set once the URL has been read, so the page number is not written back before it is. */
+  private urlReady = false;
+
+  constructor() {
+    // The pager moves the page; the URL follows, replacing the entry like a filter change does.
+    effect(() => {
+      const page = this.paging.page();
+      untracked(() => {
+        if (!this.urlReady) return;
+        const inUrl = Math.max(1, Number(this.route.snapshot.queryParamMap.get('page')) || 1);
+        if (inUrl === page) return;
+        void this.router.navigate([], { relativeTo: this.route, queryParams: { ...this.query(), page: page > 1 ? page : null }, replaceUrl: true });
+      });
+    });
+    afterRenderEffect(() => {
+      const items = this.paging.items();
+      const size = this.paging.size();
+      if (size !== this.measuredSize) {
+        this.measuredSize = size;
+        this.fullPage.set(null);
+      }
+      const el = this.table()?.nativeElement;
+      if (!el || this.opened() !== null || items.length !== size) return;
+      const h = el.offsetHeight;
+      if (h > 0) this.fullPage.set(h);
+    });
+  }
 
   ngOnInit(): void {
-    this.load();
-  }
-
-  /** Any filter change starts from page one: page 4 of the old result set means nothing in the new one. */
-  reload(): void {
-    this.pageIndex.set(1);
-    this.load();
-  }
-
-  clear(): void {
-    this.range = [];
-    this.actor = this.action = this.projectId = '';
-    this.objectType = this.actionClass = null;
-    this.reload();
-  }
-
-  onQueryParams(params: NzTableQueryParams): void {
-    if (params.pageIndex === this.pageIndex() && params.pageSize === this.pageSize()) return;
-    this.pageIndex.set(params.pageIndex);
-    this.pageSize.set(params.pageSize);
-    this.load();
-  }
-
-  private filtered(): boolean {
-    return (
-      this.range.length === 2 ||
-      !!(this.actor || this.action || this.projectId || this.objectType || this.actionClass)
+    // The filters live in the URL, so a filtered view can be linked, reloaded and gone Back to. The
+    // first answer is the page's own URL; later ones are Back/Forward, the sidebar's plain /audit and
+    // a project page's ?project= link. The screen's own URL updates come back here equal to what is
+    // already set, and change nothing.
+    // The page number travels too (`?page=3`), so a reload or a shared link lands on the same page;
+    // a number past the end steps back to the last page there is.
+    let first = true;
+    const sub = this.route.queryParamMap.subscribe((q) => {
+      const changed = this.adopt(q);
+      const page = Math.max(1, Math.floor(Number(q.get('page'))) || 1);
+      if (changed || first) {
+        first = false;
+        this.applied.set(this.filtered());
+        this.opened.set(null);
+        this.paging.page.set(page);
+        void this.paging.load();
+        this.urlReady = true;
+      } else if (page !== this.paging.page()) {
+        this.opened.set(null);
+        this.paging.page.set(page);
+        void this.paging.load();
+      }
+    });
+    this.destroyRef.onDestroy(() => sub.unsubscribe());
+    // A deleted project's entries keep their id, which then shows shortened: the log outlives it.
+    firstValueFrom(this.api.list<Project>('/projects', { limit: 500 })).then(
+      (page) => {
+        this.projects.set(page.items);
+        this.projectsKnown.set(true);
+      },
+      () => undefined,
+    );
+    firstValueFrom(this.api.get<Member[]>('/members')).then(
+      (ms) => this.members.set(ms),
+      () => undefined,
+    );
+    firstValueFrom(this.api.get<Role[]>('/roles')).then(
+      (rs) => this.roles.set(rs),
+      () => undefined,
     );
   }
 
-  private load(): void {
-    this.error.set(null);
-    this.loading.set(true);
-    const params: Record<string, string | number> = {
-      limit: this.pageSize(),
-      offset: (this.pageIndex() - 1) * this.pageSize(),
-    };
-    // Dates go over as plain YYYY-MM-DD. The service reads a bare date at the START of that day
-    // for `from` and at the END of it for `to`, which is what an operator naming a day means —
-    // and it keeps the browser's timezone out of a filter expressed in local days.
-    if (this.range.length === 2) {
-      params['from'] = isoDate(this.range[0]);
-      params['to'] = isoDate(this.range[1]);
+  /** Takes the filters from the URL; true when any differed from what is set. */
+  private adopt(q: ParamMap): boolean {
+    let changed = false;
+    for (const key of Object.keys(QUERY) as FilterKey[]) {
+      const raw = q.get(QUERY[key]) ?? '';
+      const next = key === 'objectType' || key === 'actionClass' ? raw || null : raw;
+      if (this[key] !== next) {
+        (this as unknown as Record<FilterKey, string | null>)[key] = next;
+        changed = true;
+      }
     }
+    return changed;
+  }
+
+  /** The filters as query parameters, unset ones absent. */
+  private query(): Record<string, string | null> {
+    const out: Record<string, string | null> = {};
+    for (const key of Object.keys(QUERY) as FilterKey[]) {
+      const v = (this[key] ?? '').trim();
+      out[QUERY[key]] = v || null;
+    }
+    out['page'] = null;
+    return out;
+  }
+
+  /**
+   * The names deleted projects had, from the project entries on this page (a project's own entries
+   * carry its slug in their state), so a node removed with its project still says which one.
+   */
+  private readonly goneNames = computed(() => {
+    const names = new Map<string, string>();
+    for (const e of this.paging.items()) {
+      if (e.objectType !== 'project' || !e.objectId) continue;
+      const st = asRecord(e.after) ?? asRecord(e.before);
+      const n = st?.['slug'] ?? st?.['name'] ?? e.objectLabel;
+      if (typeof n === 'string' && n) names.set(e.objectId, n);
+    }
+    return names;
+  });
+  protected goneName(id: string): string | undefined {
+    return this.goneNames().get(id);
+  }
+
+  /** The row's project, unless the Project filter already names it: "in shop-prod" under a
+   *  shop-prod filter says nothing and costs the subject its room. */
+  protected whereShown(e: AuditEntry): string | null {
+    // A project's own entries name it already as their subject.
+    if (e.objectType === 'project') return null;
+    const pid = this.projectOf(e);
+    return pid && pid !== this.projectId ? pid : null;
+  }
+
+  /** The "in shop-prod" of a row: show only that project's entries. */
+  protected filterProject(id: string): void {
+    this.projectId = id;
+    void this.reload();
+  }
+
+  /** Who did it: the person's name; a command-line or system actor without one says so plainly
+   *  rather than showing a synthetic subject (the subject stays in the tooltip). */
+  protected actorLabel(e: AuditEntry): string {
+    // adminctl records itself as "unknown@<host id>": a machine label, not a person.
+    const synthetic = !e.actorName || e.actorName.startsWith('unknown@');
+    if (!synthetic) return e.actorName!;
+    if (e.actorSource === 'cli') return 'Command line';
+    if (e.actorSource === 'system') return 'System';
+    return e.actorSubject || 'unknown';
+  }
+
+  /** The roles the actor held, in words ("Config admin"); empty when none were recorded. */
+  protected actorRoles(e: AuditEntry): string {
+    return e.actorRoles.map(roleLabel).join(', ');
+  }
+
+  /**
+   * What the row is about.
+   *
+   * A member entry is labelled with the identity-provider subject (64 hex characters, or a
+   * membership id): that is the person's name and address from the roster when they are still in
+   * it, and otherwise null, so the cell shows a shortened, muted id.
+   *
+   * A key entry is labelled with the key's identifier, which nobody recognises; the note they gave
+   * it is in the entry's state, so the note leads and the identifier follows, muted. A system key
+   * says so with a pill: it belongs to the account, not to a project.
+   */
+  protected subject(e: AuditEntry): Subject | null {
+    if (e.objectType === 'member') {
+      const m = this.members().find((x) => x.subject === e.objectLabel || x.userId === e.objectId || x.id === e.objectId);
+      if (m) return { text: m.displayName, full: m.email ? `${m.displayName} <${m.email}>` : m.displayName, mono: false };
+      return null;
+    }
+    if (e.objectType === 'api_key') {
+      const state = keyState(e);
+      const note = typeof state?.['note'] === 'string' ? state['note'].trim() : '';
+      const system = state?.['kind'] === 'system';
+      if (note) return { text: note, full: note, mono: false, suffix: e.objectLabel, system };
+      return e.objectLabel ? { text: e.objectLabel, full: e.objectLabel, mono: true, system } : null;
+    }
+    if (!e.objectLabel) return null;
+    // A challenge record's label is a random name we made up: muted, so the domains around it lead.
+    return { text: e.objectLabel, full: e.objectLabel, mono: e.objectType === 'alias' };
+  }
+
+  /** The project a row is in: the entry's own, or for a project key the one in its state. */
+  protected projectOf(e: AuditEntry): string | null {
+    if (e.projectId) return e.projectId;
+    if (e.objectType !== 'api_key') return null;
+    const pid = keyState(e)?.['projectId'];
+    return typeof pid === 'string' && pid ? pid : null;
+  }
+
+  /**
+   * A name cut after each dot and slash, the places a stacked row may wrap it
+   * (`static.shop.` / `example.com`, `shop-prod/` / `edge-fra-1`) — never at a hyphen inside a label.
+   */
+  protected breaks(v: string): string[] {
+    return v.match(/[^./]*[./]|[^./]+/g) ?? [v];
+  }
+
+  protected shortId(v: string): string {
+    return v.length > 12 ? `${v.slice(0, 8)}…` : v;
+  }
+
+  protected panelHeading(e: AuditEntry): string {
+    const hasBefore = e.before !== undefined && e.before !== null;
+    const hasAfter = e.after !== undefined && e.after !== null;
+    if (hasBefore && hasAfter) return 'Changed';
+    if (hasBefore) return 'Deleted';
+    return e.action.endsWith('.create') ? 'Created with' : 'Details';
+  }
+
+  /** Whether "All fields" would show anything more. */
+  protected hasHidden(e: AuditEntry, rows: FieldRow[]): boolean {
+    return !!e.requestId || rows.some((f) => f.internal && !f.changed);
+  }
+
+  /**
+   * The fields of an entry's before/after as rows. `id` is dropped (it is the object's own), and so
+   * is `roleId` beside a `roleName`: both say "Role", and the name already says which.
+   */
+  protected fields(e: AuditEntry): FieldRow[] {
+    const before = asRecord(e.before);
+    const after = asRecord(e.after);
+    const both = !!before && !!after;
+    const all = [...new Set([...Object.keys(after ?? {}), ...Object.keys(before ?? {})])];
+    const keys = all.filter((k) => k !== 'id' && !(k === 'roleId' && all.includes('roleName')));
+    // The bookkeeping goes last, so "All fields" adds to the end of the list rather than between.
+    const ordered = [...keys.filter((k) => !isInternalField(k)), ...keys.filter((k) => isInternalField(k))];
+    return ordered.map((key) => {
+      const now = after && key in after ? after[key] : before?.[key];
+      const was = before?.[key];
+      const changed = both && JSON.stringify(was) !== JSON.stringify(after?.[key]);
+      const row: FieldRow = { key, label: fieldLabel(key), value: this.show(key, now), changed, internal: isInternalField(key) };
+      if (changed) row.before = this.show(key, was);
+      if (key === 'projectId' && typeof now === 'string') {
+        if (this.projectSlug(now)) row.projectId = now;
+        else row.gone = this.projectsKnown();
+      }
+      return row;
+    });
+  }
+
+  /**
+   * One value in words: a project id as its slug, a role id as the role, a time as the When column
+   * says it, an empty list as "none", nothing as a dash.
+   */
+  private show(key: string, v: unknown): string {
+    if (v === null || v === undefined || v === '') return '—';
+    if (key === 'projectId' && typeof v === 'string') {
+      return this.projectSlug(v) ?? this.goneName(v) ?? (this.projectsKnown() ? 'deleted project' : v);
+    }
+    if (key === 'roleId' && typeof v === 'string') {
+      const r = this.roles().find((x) => x.id === v);
+      return r ? roleLabel(r.name) : v;
+    }
+    if (key === 'roleName' && typeof v === 'string') return roleLabel(v);
+    if (typeof v === 'boolean') return v ? 'yes' : 'no';
+    if (typeof v === 'string' && ISO_TIME.test(v)) {
+      const t = new Date(v);
+      return Number.isNaN(t.getTime()) ? v : formatDate(t, 'MMM d, HH:mm', this.locale);
+    }
+    if (Array.isArray(v)) {
+      if (!v.length) return 'none';
+      if (v.every((x) => typeof x === 'string' || typeof x === 'number')) return v.join(', ');
+      // Grants carry a summary in words; anything else is shown as it was recorded.
+      const summaries = v.map((x) => asRecord(x)?.['summary']);
+      if (summaries.every((s) => typeof s === 'string' && s)) return summaries.join('; ');
+      return JSON.stringify(v);
+    }
+    if (typeof v === 'object') return JSON.stringify(v);
+    return String(v);
+  }
+
+  /**
+   * Any filter change starts from page one: page 4 of the old result set means nothing in the new
+   * one. The URL follows, replacing the current history entry, so Back leaves the screen rather than
+   * stepping through every filter that was tried.
+   */
+  reload(): Promise<void> {
+    this.applied.set(this.filtered());
+    this.opened.set(null);
+    void this.router.navigate([], { relativeTo: this.route, queryParams: this.query(), replaceUrl: true });
+    return this.paging.reset();
+  }
+
+  clear(): Promise<void> {
+    this.from = this.to = '';
+    this.actor = this.action = this.projectId = '';
+    this.objectType = this.actionClass = null;
+    return this.reload();
+  }
+
+  /** How many of the filters behind "More" are set, so a closed toggle still says so. */
+  protected extraCount(): number {
+    return [this.objectType, this.actionClass].filter(Boolean).length;
+  }
+
+  /** How many filters are set at all, for the narrow screen's closed Filters button and Clear. */
+  protected activeCount(): number {
+    return [this.from, this.to, this.actor.trim(), this.action, this.projectId, this.objectType, this.actionClass].filter(Boolean).length;
+  }
+
+  private filtered(): boolean {
+    return !!(this.from || this.to || this.actor || this.action || this.projectId || this.objectType || this.actionClass);
+  }
+
+  private params(limit: number, offset: number): Record<string, string | number> {
+    const params: Record<string, string | number> = { limit, offset };
+    if (this.from) params['from'] = this.from;
+    if (this.to) params['to'] = this.to;
     if (this.actor.trim()) params['actor'] = this.actor.trim();
     if (this.action.trim()) params['action'] = this.action.trim();
     if (this.projectId.trim()) params['projectId'] = this.projectId.trim();
     if (this.objectType) params['objectType'] = this.objectType;
     if (this.actionClass) params['actionClass'] = this.actionClass;
-
-    this.api.list<AuditEntry>('/audit', params).subscribe({
-      next: (page) => {
-        this.entries.set(page.items);
-        this.total.set(page.total);
-        this.loading.set(false);
-      },
-      error: (err) => {
-        this.loading.set(false);
-        this.error.set(apiErrorMessage(err));
-      },
-    });
+    return params;
   }
 }
 
-/** Local calendar date, not `toISOString()` — that shifts to UTC and can name the wrong day. */
-export function isoDate(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+/** "2026-12-09T06:10:04.325568Z": a recorded time. */
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+
+function asRecord(v: unknown): Record<string, unknown> | null {
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
+
+/** A key entry's recorded state: after it, or for a revocation without one, before it. */
+function keyState(e: AuditEntry): Record<string, unknown> | null {
+  return asRecord(e.after) ?? asRecord(e.before);
 }

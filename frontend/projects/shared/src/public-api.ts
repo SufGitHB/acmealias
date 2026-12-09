@@ -11,6 +11,9 @@
  * change to a service is picked up by both applications' watchers immediately.
  */
 
+// The kit: tokens live in kit/styles, components here (redesign-ui-idp-kit).
+export * from './kit';
+
 // Talking to the service.
 export * from './lib/core/api.service';
 export * from './lib/core/session.service';
@@ -26,7 +29,6 @@ export * from './lib/models';
 // Small pieces of interface that would otherwise be written twice.
 export * from './lib/core/message.component';
 export * from './lib/core/wildcard.validator';
-export * from './lib/ui/confirm';
 export * from './lib/ui/page-header.component';
 export * from './lib/ui/help-hint.component';
 export * from './lib/ui/info-box.component';
@@ -36,3 +38,11 @@ export * from './lib/ui/name-slug.modal';
 // what differs is what they put in it, not the frame itself.
 export * from './lib/ui/shell.component';
 export * from './lib/ui/signed-out.component';
+
+// The staff console's shared pieces (staff-activity D11): its row shapes, and the domains table the
+// Domains screen and the account and person screens all show.
+export * from './lib/staff/staff.models';
+export * from './lib/staff/staff-domains-table';
+export * from './lib/staff/staff-controls';
+export * from './lib/staff/staff-card';
+export * from './lib/staff/staff-url-state';

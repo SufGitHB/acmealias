@@ -123,15 +123,17 @@ export function delegationChip(status: DelegationStatus, hasAlias = true): Statu
  *
  * One record bounds it: RFC 8657's `accounturi`, which pins issuance to a single ACME account. So:
  *
- *   red    `not-published`   nothing published; any authority, any account
+ *   grey   `not-published`   nothing published; any authority, any account
+ *   grey   `unconstrained`   names the authority; every account there may issue, ours included
  *   red    `blocking`        published, and it locks OUT the authority the customer is using
- *   amber  `unconstrained`   names the authority; every account there may issue, ours included
  *   green  `correct`         names the authority AND an account
  *
- * The two reds are not the same instruction — "publish a record" against "change the record you
- * have" — which is why they stay separate states rather than collapsing into one. Amber is the
- * state most customers who have thought about CAA at all are in, and it is a real finding rather
- * than a nag: the fix is a parameter on a line they already publish.
+ * ONLY `blocking` IS RED, because only it stops a certificate. The two greys are optional hardening
+ * left undone (review round 2): painting them red put a red dot on every active domain while the one
+ * thing that really blocked issuance — a CNAME not yet published — sat beside it in a calmer colour,
+ * so the screen's loudest signal was its least urgent one. They stay two states with two labels
+ * because they are two instructions: "publish a record" against "add accounturi to the one you have".
+ * Green is the reward for doing it, and the tooltips still say plainly that without it we could issue.
  *
  * Green does NOT claim the account named is the customer's. Nothing in DNS says whose an account
  * URI is, and a chip that asserted it would be claiming something it cannot see.
@@ -151,14 +153,14 @@ export function caaChip(status: CAAStatus): StatusChip {
     case 'unconstrained':
       return {
         label: 'no account limit',
-        colour: 'orange',
+        colour: 'default',
         tooltip:
           'The CAA set names your authority but no account, so any ACME account at that authority may issue for this name — including ours, using the delegation you published. Add accounturi to the record to bound it.',
       };
     case 'not-published':
       return {
         label: 'no CAA published',
-        colour: 'red',
+        colour: 'default',
         tooltip:
           'No CAA record exists for this name, so any authority and any account may issue for it — including us, using the delegation you published. Publishing the record below bounds that.',
       };
@@ -271,8 +273,10 @@ export function certificateChip(band: CertificateBand): StatusChip {
  * make that gap look like a bug in us.
  *
  * WAITING IS NOT BROKEN (task 4.1). A domain added five minutes ago has never been seen, and the
- * customer is at that moment in the middle of publishing the record. It is blue and phrased as an
- * expectation, never red and never the word "failed".
+ * customer is at that moment in the middle of publishing the record. It is phrased as an
+ * expectation, never red and never the word "failed" — but it is amber, not blue: it is the one
+ * state on the row that stops certificates and the one the customer can fix, so it is the one that
+ * must stand out (review round 2; blue read as "for your information").
  *
  * Nothing here ever implies the domain will be switched off. It cannot be: activation is one-way
  * (A3), and a delegation that has stopped resolving costs renewals, not the domain.
@@ -281,7 +285,7 @@ export function activationChip(d: Domain): StatusChip {
   if (!d.lastSuccessAt) {
     return {
       label: 'waiting for delegation',
-      colour: 'blue',
+      colour: 'orange',
       tooltip:
         'We have not seen this domain’s CNAME yet, so certificates for it cannot be issued. ' +
         'Publish the record and we will pick it up on our own — we keep looking and never give up.',

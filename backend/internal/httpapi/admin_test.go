@@ -1858,10 +1858,15 @@ func TestListPagingFilteringAndTotals(t *testing.T) {
 	if !strings.Contains(body.Message, "500") {
 		t.Errorf("the refusal %q does not name the maximum", body.Message)
 	}
-	for _, bad := range []string{"limit=0", "limit=-1", "limit=banana", "offset=-1", "offset=x"} {
+	for _, bad := range []string{"limit=0", "limit=-1", "limit=banana", "offset=-1", "offset=x", "sort=name", "sort=ATTENTION"} {
 		if rec := cl.do(http.MethodGet, "/api/v1/accounts/"+v.sc.AccountID().String()+"/projects?"+bad, ""); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d %s, want 400", bad, rec.Code, rec.Body.String())
 		}
+	}
+
+	// The console's default order is accepted; the order itself is the store's test.
+	if rec := cl.do(http.MethodGet, "/api/v1/accounts/"+v.sc.AccountID().String()+"/projects?sort=attention", ""); rec.Code != http.StatusOK {
+		t.Errorf("sort=attention: %d %s, want 200", rec.Code, rec.Body.String())
 	}
 
 	// The total is the count of everything matching the filter, not the page.
@@ -1908,6 +1913,39 @@ func TestListPagingFilteringAndTotals(t *testing.T) {
 	decode(t, rec, &page)
 	if len(page) != 0 {
 		t.Errorf("q=ShopXEU returned %+v; _ matched an arbitrary character", page)
+	}
+}
+
+// A listing row says how many of its domains are waiting, so the console can
+// show which project needs attention without opening each one. A domain just
+// added has never been seen delegated, so it counts; the detail read carries
+// the domains themselves and omits the count, as it omits the other two.
+func TestProjectListingCountsWaitingDomains(t *testing.T) {
+	v := newAdminEnv(t)
+	cl := v.session("admin", roleAdmin)
+	acct := "/api/v1/accounts/" + v.sc.AccountID().String() + "/projects"
+	if rec := cl.do(http.MethodPost, acct+"/"+itoa(v.projID)+"/domains", `{"name":"waiting.example.com"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("seed domain: %d %s", rec.Code, rec.Body.String())
+	}
+
+	var page []projectView
+	decode(t, cl.do(http.MethodGet, acct, ""), &page)
+	var row *projectView
+	for i := range page {
+		if page[i].ID == v.projID {
+			row = &page[i]
+		}
+	}
+	if row == nil {
+		t.Fatalf("the fixture project is missing from %+v", page)
+	}
+	if row.DomainsWaiting == nil || row.DomainCount == nil || *row.DomainsWaiting != *row.DomainCount || *row.DomainsWaiting < 1 {
+		t.Errorf("domainsWaiting = %v of %v domains, want every never-seen domain counted", row.DomainsWaiting, row.DomainCount)
+	}
+
+	rec := cl.do(http.MethodGet, acct+"/"+itoa(v.projID), "")
+	if strings.Contains(rec.Body.String(), "domainsWaiting") {
+		t.Errorf("the detail read carries domainsWaiting; absent must stay distinct from zero: %s", rec.Body.String())
 	}
 }
 

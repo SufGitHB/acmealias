@@ -1,14 +1,13 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { NzAlertModule } from 'ng-zorro-antd/alert';
-import { NzButtonModule } from 'ng-zorro-antd/button';
-import { NzFormModule } from 'ng-zorro-antd/form';
-import { NzInputModule } from 'ng-zorro-antd/input';
-import { NzSwitchModule } from 'ng-zorro-antd/switch';
-import { NZ_MODAL_DATA, NzModalRef, NzModalService } from 'ng-zorro-antd/modal';
 import {
   ApiService,
+  DIALOG_DATA,
+  DialogRef,
+  Dialogs,
   Domain,
+  Field,
+  Toggle,
   apiErrorMessage,
   coveredByWildcard,
   domainNameProblem,
@@ -30,89 +29,53 @@ export interface DomainSettingsData {
  */
 @Component({
   selector: 'app-domain-settings-modal',
-  imports: [FormsModule, NzAlertModule, NzButtonModule, NzFormModule, NzInputModule, NzSwitchModule],
+  imports: [FormsModule, Field, Toggle],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <form nz-form nzLayout="vertical" class="ac-modal-form" (ngSubmit)="submit()">
-      <!-- eslint-disable-next-line @angular-eslint/template/label-has-associated-control --
-           nz-switch renders its own control inside this label and owns the association. -->
-      <label class="switch-row">
-        <nz-switch name="observeTls" [(ngModel)]="observeTls" />
-        Observe this domain's certificate
-      </label>
-      <p class="ac-hint">
-        Free, on every plan. When it is on, we complete a TLS handshake against this project's
-        node addresses every few hours, the same way a browser visiting the domain would — nothing
-        else about the domain changes, and nothing connects to your machines until this is on.
-      </p>
+    <form class="kit-form" (ngSubmit)="submit()">
+      <div>
+        <app-toggle name="observeTls" [(ngModel)]="observeTls">Observe this domain's certificate</app-toggle>
+        <p class="kit-hint toggle-hint">
+          A TLS handshake against this project's nodes every few hours, as a browser would. Nothing
+          connects to your machines while it is off.
+        </p>
+      </div>
 
       @if (isWildcard() && observeTls) {
-        <nz-form-item>
-          <nz-form-label nzRequired>Hostname to test</nz-form-label>
-          <nz-form-control
-            [nzValidateStatus]="clientProblem() ? 'error' : 'success'"
-            [nzErrorTip]="clientProblem() ?? ''"
-            nzExtra="A wildcard has no single certificate name of its own — this is the exact
-              hostname we ask for at the handshake, so it must be one you have actually deployed."
-          >
-            <input
-              nz-input
-              [(ngModel)]="tlsTestHost"
-              name="tlsTestHost"
-              [placeholder]="'a.' + stripStar(data.domain.name)"
-              autocomplete="off"
-            />
-          </nz-form-control>
-        </nz-form-item>
+        <app-field label="Hostname to test" hint="A deployed host under the wildcard; we ask for it at the handshake." [error]="clientProblem()">
+          <input
+            [(ngModel)]="tlsTestHost"
+            name="tlsTestHost"
+            [placeholder]="'a.' + stripStar(data.domain.name)"
+            autocomplete="off"
+            required
+          />
+        </app-field>
       }
 
       @if (serverError(); as msg) {
-        <nz-alert nzType="error" [nzMessage]="msg" nzShowIcon />
+        <p class="kit-msg bad">{{ msg }}</p>
       }
 
-      <div class="actions">
-        <button nz-button type="button" (click)="ref.close()">Cancel</button>
-        <button
-          nz-button
-          nzType="primary"
-          type="submit"
-          [nzLoading]="saving()"
-          [disabled]="!!clientProblem()"
-        >
-          Save
+      <footer class="kit-dialog-foot">
+        <button type="button" (click)="ref.close()">Cancel</button>
+        <button class="primary" type="submit" [disabled]="saving() || !!clientProblem()">
+          {{ saving() ? 'Saving…' : 'Save' }}
         </button>
-      </div>
+      </footer>
     </form>
   `,
-  styles: [
-    `
-      .switch-row {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        font-weight: 500;
-      }
-      .ac-hint {
-        margin: 0.35rem 0 1rem;
-        font-size: 0.8125rem;
-        color: rgb(255 255 255 / 45%);
-      }
-      .actions {
-        display: flex;
-        justify-content: flex-end;
-        gap: 0.5rem;
-        margin-top: 1.5rem;
-      }
-      nz-alert {
-        display: block;
-        margin-bottom: 0.75rem;
-      }
-    `,
-  ],
+  styles: `
+    .kit-form { max-width: none; }
+    .kit-dialog-foot { margin-top: var(--space-2); }
+    .toggle-hint { margin: var(--space-1) 0 0; }
+    .kit-msg { margin: 0; }
+  `,
 })
 export class DomainSettingsModalComponent {
   private readonly api = inject(ApiService);
-  readonly ref = inject(NzModalRef<DomainSettingsModalComponent, Domain | undefined>);
-  readonly data = inject<DomainSettingsData>(NZ_MODAL_DATA);
+  readonly ref = inject(DialogRef<Domain>);
+  readonly data = inject(DIALOG_DATA) as DomainSettingsData;
 
   readonly saving = signal(false);
   readonly serverError = signal<string | null>(null);
@@ -170,13 +133,11 @@ export class DomainSettingsModalComponent {
   }
 }
 
-/** Opens it; `afterClose` emits the updated domain, or undefined if nothing was saved. */
-export function openDomainSettings(modal: NzModalService, domain: Domain) {
-  return modal.create<DomainSettingsModalComponent, DomainSettingsData>({
-    nzTitle: `Observation settings for ${domain.name}`,
-    nzContent: DomainSettingsModalComponent,
-    nzData: { domain },
-    nzFooter: null,
-    nzWidth: 480,
-  }) as NzModalRef<DomainSettingsModalComponent, Domain | undefined>;
+/** Opens it; `closed` resolves to the updated domain, or undefined if nothing was saved. */
+export function openDomainSettings(dialogs: Dialogs, domain: Domain) {
+  return dialogs.open<DomainSettingsModalComponent, DomainSettingsData, Domain>(DomainSettingsModalComponent, {
+    title: `Observe ${domain.name}`,
+    data: { domain },
+    width: '30rem',
+  });
 }

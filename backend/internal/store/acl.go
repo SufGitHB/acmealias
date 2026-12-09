@@ -77,11 +77,17 @@ type ProjectListing struct {
 	model.Project `gorm:"embedded"`
 	NodeCount     int `gorm:"column:node_count"`
 	DomainCount   int `gorm:"column:domain_count"`
+	// DomainsWaiting is how many of those domains stop certificates right now:
+	// never seen delegated (last_success_at null), or seen once and not on the
+	// latest look (last_checked_at after last_success_at). It is the console's
+	// activation rule (domain-activation A1) counted in SQL, so a project list
+	// can say which project needs attention without reading every domain.
+	DomainsWaiting int `gorm:"column:domains_waiting"`
 }
 
 // projectCounts is the counting half of the listing SELECT.
 //
-// Two correlated subqueries, not two LEFT JOINs, and not a query per row. The
+// Correlated subqueries, not LEFT JOINs, and not a query per row. The
 // joins would multiply: a project with four nodes and twelve domains produces
 // forty-eight rows, and both counts then need DISTINCT over a fan-out that the
 // planner has no reason to keep cheap. The query-per-row version is the one the
@@ -93,7 +99,30 @@ type ProjectListing struct {
 // path here that counts another account's rows.
 const projectCounts = `projects.*,
 	(select count(*) from lb_nodes n where n.project_id = projects.id) as node_count,
-	(select count(*) from domains d where d.project_id = projects.id) as domain_count`
+	(select count(*) from domains d where d.project_id = projects.id) as domain_count,
+	(select count(*) from domains d where d.project_id = projects.id
+	   and (d.last_success_at is null or d.last_checked_at > d.last_success_at)) as domains_waiting`
+
+// ProjectOrder is the order a project listing comes back in.
+type ProjectOrder string
+
+const (
+	// ProjectsBySlug is the plain alphabetical order, and the default.
+	ProjectsBySlug ProjectOrder = ""
+	// ProjectsByAttention puts the projects that need somebody first — a
+	// domain waiting (the DomainsWaiting rule) or no node at all — then the
+	// rest, each group by slug. It has to be the query's order and not the
+	// console's: sorted on the client, page two could hold a project that
+	// needs attention while page one shows healthy ones.
+	ProjectsByAttention ProjectOrder = "attention"
+)
+
+// needsAttention is the ORDER BY form of "a domain waiting or no node". The
+// select list's aliases cannot be used inside an expression there, so it
+// asks again with EXISTS, which stops at the first row.
+const needsAttention = `(exists(select 1 from domains d where d.project_id = projects.id
+	   and (d.last_success_at is null or d.last_checked_at > d.last_success_at))
+	 or not exists(select 1 from lb_nodes n where n.project_id = projects.id)) desc, slug`
 
 // ListProjectsACL is the ACL-gated listing (task 2.5).
 //
@@ -101,7 +130,11 @@ const projectCounts = `projects.*,
 // total that counted rows the caller cannot see would leak the existence of
 // invisible objects through a number — undoing the property that returning
 // nothing was protecting.
-func ListProjectsACL(ctx context.Context, db *gorm.DB, sc Scope, acl ACL, query string, limit, offset int) ([]ProjectListing, int64, error) {
+func ListProjectsACL(ctx context.Context, db *gorm.DB, sc Scope, acl ACL, query string, order ProjectOrder, limit, offset int) ([]ProjectListing, int64, error) {
+	orderBy := "slug"
+	if order == ProjectsByAttention {
+		orderBy = needsAttention
+	}
 	var (
 		total int64
 		ps    []ProjectListing
@@ -120,7 +153,7 @@ func ListProjectsACL(ctx context.Context, db *gorm.DB, sc Scope, acl ACL, query 
 		}
 		return base().
 			Select(projectCounts).
-			Order("slug").
+			Order(orderBy).
 			Limit(limit).
 			Offset(offset).
 			Scan(&ps).Error

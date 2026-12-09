@@ -4,8 +4,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 need go; need npx
 
-say "building console"
-( cd frontend && npx ng build admin )
+say "building the consoles"
+( cd frontend && npx ng build console && npx ng build admin )
 
 say "building binary"
 ( cd backend && go build ./... )

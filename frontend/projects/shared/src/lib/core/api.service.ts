@@ -1,6 +1,7 @@
 import { inject, Injectable } from '@angular/core';
 import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
-import { map } from 'rxjs';
+import { map, type Observable } from 'rxjs';
+import { API_ROOT } from './api-root';
 
 type Params = Record<string, string | number | boolean>;
 
@@ -23,7 +24,8 @@ export interface Page<T> {
 @Injectable({ providedIn: 'root' })
 export class ApiService {
   private readonly http = inject(HttpClient);
-  private readonly root = '/api/v1';
+  /** `/api/v1`, or `/api/admin` in the staff console (API_ROOT). */
+  private readonly root = inject(API_ROOT);
 
   /**
    * The account every scoped call addresses. Set from `/api/v1/me` at start-up and on every
@@ -69,9 +71,18 @@ export class ApiService {
    * A missing header means an endpoint that does not page — then the page IS the total, and the
    * pager below the table correctly shows a single page.
    */
-  list<T>(path: string, params?: Params) {
+  list<T>(path: string, params?: Params): Observable<Page<T>> {
+    return this.paged<T>(this.base + path, params);
+  }
+
+  /** `list` for a path under the root rather than under the selected account (the staff lists). */
+  rootList<T>(path: string, params?: Params): Observable<Page<T>> {
+    return this.paged<T>(this.root + path, params);
+  }
+
+  private paged<T>(url: string, params?: Params): Observable<Page<T>> {
     return this.http
-      .get<T[]>(this.base + path, {
+      .get<T[]>(url, {
         params: new HttpParams({ fromObject: params ?? {} }),
         observe: 'response',
       })

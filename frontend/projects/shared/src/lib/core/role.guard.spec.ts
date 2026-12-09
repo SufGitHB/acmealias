@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router, RouterStateSnapshot, ActivatedRouteSnapshot } from '@angular/router';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { roleGuard } from './role.guard';
 import { Role, SessionService } from './session.service';
@@ -16,7 +16,7 @@ describe('roleGuard', () => {
 
   beforeEach(() => {
     TestBed.configureTestingModule({
-      providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
+      providers: [provideRouter([]), provideHttpClient(withXhr()), provideHttpClientTesting()],
     });
     session = TestBed.inject(SessionService);
   });
@@ -27,7 +27,7 @@ describe('roleGuard', () => {
 
   it('lets a holder of one of the allowed roles through', () => {
     signedInWith('CONFIG_ADMIN');
-    expect(run(roleGuard('ADMIN', 'CONFIG_ADMIN'))).toBeTrue();
+    expect(run(roleGuard('ADMIN', 'CONFIG_ADMIN'))).toBe(true);
   });
 
   it('sends everyone else to /forbidden', () => {
@@ -38,6 +38,6 @@ describe('roleGuard', () => {
 
   it('lets any signed-in user through a route that names no role', () => {
     signedInWith('READ_ONLY');
-    expect(run(roleGuard())).toBeTrue();
+    expect(run(roleGuard())).toBe(true);
   });
 });

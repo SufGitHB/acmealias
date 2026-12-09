@@ -236,6 +236,11 @@ export interface Project {
    */
   nodeCount?: number;
   domainCount?: number;
+  /**
+   * How many of those domains stop certificates right now: waiting for delegation or no longer
+   * resolving (the rule of `activationChip`, counted by the service). Listing only, like the two above.
+   */
+  domainsWaiting?: number;
 }
 
 /**

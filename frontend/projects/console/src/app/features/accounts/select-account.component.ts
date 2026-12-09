@@ -1,14 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
-import { NzAlertModule } from 'ng-zorro-antd/alert';
-import { NzButtonModule } from 'ng-zorro-antd/button';
-import { NzCardModule } from 'ng-zorro-antd/card';
-import { NzIconModule } from 'ng-zorro-antd/icon';
-import { NzInputModule } from 'ng-zorro-antd/input';
-import { NzTagModule } from 'ng-zorro-antd/tag';
-import { Account, accountIcon, accountLabel, apiErrorMessage, SessionService } from '@acme/shared';
+import { Account, accountLabel, apiErrorMessage, Icon, PageHeaderComponent, SessionService } from '@acme/shared';
 import { AccountsService } from './accounts.service';
+import { accountIconName, filterAccounts } from './account-view';
 import { InvitationsService } from '../invitations/invitations.service';
 import { InvitationOffer } from '../invitations/invitations.models';
 
@@ -22,8 +17,11 @@ import { InvitationOffer } from '../invitations/invitations.models';
  * "you have nothing", which is the distinction P19 refused to blur when it declined to answer
  * that state with an empty result.
  *
- * The personal account is shown as a distinct entry rather than as one named account among the
- * team ones (C1): it is a different object, not a small team.
+ * Every account is one card with the same rows — icon and name, then what is in it — so the two
+ * kinds are told apart at a glance by the icon (a person, a group) rather than by prose. No kind pill:
+ * on the personal card it repeated the title ("Personal" under "Personal"), and a pill on one card
+ * only would be inconsistent; a pill appears only for a state that needs saying (Suspended). The
+ * personal account comes first (C1): it is the one everybody has.
  *
  * A suspended account is listed and marked rather than omitted (task 6.1b). Its owner is the
  * only person who can restore it and this is how they reach it; a member who picks one is
@@ -33,19 +31,10 @@ import { InvitationOffer } from '../invitations/invitations.models';
 @Component({
   selector: 'app-select-account',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [
-    FormsModule,
-    RouterLink,
-    NzAlertModule,
-    NzButtonModule,
-    NzCardModule,
-    NzIconModule,
-    NzInputModule,
-    NzTagModule,
-  ],
+  imports: [FormsModule, RouterLink, Icon, PageHeaderComponent],
   template: `
-    <div class="ac-select">
-      <h1>Choose an account</h1>
+    <div class="picker">
+      <app-page-header title="Choose an account" />
 
       <!--
         Invitations, above the accounts, because somebody who has one is here BECAUSE of it.
@@ -55,86 +44,77 @@ import { InvitationOffer } from '../invitations/invitations.models';
         product and an instruction to go and find an email (design V11).
 
         It grants nothing the link grants. Both require being signed in as the invited address, and
-        being signed in as it is stronger evidence than holding a message sent to it.
-      -->
-      <!--
-        Plain markup rather than an nz-alert with a projected description, on purpose: the
-        description would have to be an <ng-template> declared INSIDE this loop, and a template
-        reference resolved per iteration is a subtlety to reason about every time somebody edits
-        this block. A card is what the accept screen uses for the same offer, so the two places a
-        person can answer an invitation look like each other.
+        being signed in as it is stronger evidence than holding a message sent to it. The accept
+        screen shows the same offer in the same card.
       -->
       @for (i of invitations.mine(); track i.accountId) {
-        <div class="invite">
-          <h3><span nz-icon nzType="mail"></span>You have been invited to join {{ i.account }}</h3>
-          <p class="ac-hint">Invited as {{ i.email }}. It lapses on {{ expiry(i) }}.</p>
-          <div class="invite-actions">
-            <button nz-button nzType="primary" nzSize="small" [disabled]="busy()" (click)="join(i)">
-              Join {{ i.account }}
-            </button>
-            <button nz-button nzSize="small" [disabled]="busy()" (click)="refuse(i)">Decline</button>
+        <section class="kit-card invite">
+          <app-icon name="mail" class="invite-icon" />
+          <div class="invite-text">
+            <strong>Invitation to {{ i.account }}</strong>
+            <span class="kit-hint">As {{ i.email }} · until {{ expiry(i) }}</span>
           </div>
-        </div>
+          <div class="kit-actions">
+            <button type="button" class="primary" [disabled]="busy()" (click)="join(i)">Join</button>
+            <button type="button" [disabled]="busy()" (click)="refuse(i)">Decline</button>
+          </div>
+        </section>
       }
 
       @if (accounts.accounts().length > 0) {
-        <p class="ac-lead">Everything in this console belongs to one account. Pick the one you want to work in.</p>
-
         <!-- A filter rather than a scroll, once there are enough of them to scroll (C12). -->
         @if (accounts.accounts().length > 5) {
-          <input
-            nz-input
-            class="filter"
-            name="q"
-            [ngModel]="query()"
-            (ngModelChange)="query.set($event)"
-            placeholder="Filter accounts"
-            autocomplete="off"
-          />
+          <label class="kit-search filter">
+            <app-icon name="search" />
+            <input
+              type="search"
+              name="q"
+              aria-label="Filter accounts"
+              placeholder="Filter accounts"
+              autocomplete="off"
+              [ngModel]="query()"
+              (ngModelChange)="query.set($event)"
+            />
+          </label>
         }
 
-        <div class="ac-list">
+        <div class="cards">
           @for (a of shown(); track a.id) {
-            <nz-card [nzHoverable]="true" (click)="choose(a)">
-              <!--
-                The icon and the word come from accountLabel/accountIcon in shared, the same pair
-                the switcher renders. Both controls are on screen together once an account is
-                selected, so a rule kept in two places is a rule that will be edited in one.
-              -->
-              <h3><span nz-icon [nzType]="icon(a)" class="kind"></span>{{ label(a) }}</h3>
-              <!--
-                What is in the account, so the cards are telling somebody apart rather than just
-                naming them. A slug distinguishes two accounts on paper; "5 projects · 14 nodes ·
-                31 domains" beside "1 project · 2 nodes · 2 domains" is what tells you which one is
-                the work.
-
-                Rendered only when the service counted — the field is absent, not zero, on the
-                responses that do not count (see Account.projectCount).
-              -->
-              @if (summary(a); as s) {
-                <p class="summary">{{ s }}</p>
-              }
-              @if (a.kind === 'personal') {
-                <!--
-                  No 'Personal' tag. The heading already says the word, and a badge repeating the
-                  line above it is a label for a distinction the card is not making — every other
-                  card here is a team account and none of them says so.
-                -->
-                <p class="ac-hint">Yours alone, free, five projects.</p>
-              } @else {
-                <code>{{ a.slug }}</code>
+            <!--
+              The whole card is the control: a button, so it is focusable and Enter/Space choose it.
+              The icon and the word come from accountLabel/accountIcon in shared, the same pair the
+              switcher renders.
+            -->
+            <button type="button" class="kit-card acct" [attr.title]="a.kind === 'team' ? a.slug : null" (click)="choose(a)">
+              <span class="acct-icon"><app-icon [name]="icon(a)" /></span>
+              <span class="acct-body">
+                <span class="acct-name">
+                  @if (a.kind === 'team') { <span class="visually-hidden">Team account </span> }{{ label(a) }}
+                </span>
+                <span class="acct-meta">
+                  @if (a.suspended) {
+                    <span class="kit-pill warn">Suspended</span>
+                  }
+                  <!--
+                    What is in the account, so the cards tell accounts apart rather than just name
+                    them. Rendered only when the service counted — the field is absent, not zero, on
+                    the responses that do not count (see Account.projectCount).
+                  -->
+                  @if (summary(a); as s) {
+                    <span class="kit-hint">{{ s }}</span>
+                  }
+                  @if (a.kind === 'team' && monetized() && !a.suspended) {
+                    <span class="kit-hint">{{ a.credits }} EUR</span>
+                  }
+                </span>
                 @if (a.suspended) {
-                  <nz-tag nzColor="gold">Suspended</nz-tag>
-                  <p class="ac-hint">
-                    {{ a.owner ? 'Add credit to start it again.' : 'Its owner can restore it by adding credit.' }}
-                  </p>
-                } @else if (monetized()) {
-                  <p class="ac-hint">{{ a.credits }} EUR</p>
+                  <span class="kit-hint">{{ a.owner ? 'Add credit to restart it.' : 'Its owner can restore it.' }}</span>
                 }
-              }
-            </nz-card>
+              </span>
+              <app-icon name="chevron-right" class="acct-go" />
+            </button>
           } @empty {
-            <p class="ac-hint">No account matches “{{ query() }}”.</p>
+            <p class="kit-empty">No account matches “{{ query() }}”.</p>
           }
         </div>
       } @else {
@@ -144,84 +124,110 @@ import { InvitationOffer } from '../invitations/invitations.models';
           over with an invitation to create something — the account the user is missing is one
           they cannot ask for.
         -->
-        <nz-alert
-          nzType="error"
-          nzMessage="No account was found for you"
-          nzDescription="Your personal account should already exist. Sign out and in again; if it is still missing, this is a fault to report rather than something to work around."
-        />
+        <p class="kit-msg bad">No account was found for you. Sign out and in again; if it is still missing, report it.</p>
       }
-
-      <div class="add">
-        <button nz-button routerLink="/upgrade">
-          <span nz-icon nzType="plus"></span>
-          Add a team account
-        </button>
-        <p class="ac-hint">Colleagues, roles, and no project limit.</p>
-      </div>
 
       @if (error(); as e) {
-        <nz-alert nzType="error" [nzMessage]="e" />
+        <p class="kit-msg bad" role="alert">{{ e }}</p>
       }
+
+      <a class="button" routerLink="/accounts/new"><app-icon name="plus" />Add a team account</a>
     </div>
   `,
   styles: [
     `
-      .ac-select {
+      .picker {
         max-width: 44rem;
-        margin: 3rem auto;
-      }
-      .ac-lead {
-        opacity: 0.75;
+        margin: 0 auto;
       }
       .filter {
-        margin-block-end: 0.75rem;
+        display: block;
+        max-width: 20rem;
+        margin-bottom: var(--space-3);
       }
-      .ac-list {
+      .filter input {
+        width: 100%;
+      }
+      .cards {
         display: grid;
-        gap: 0.75rem;
-        grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
-        margin-block-end: 2rem;
+        gap: var(--space-3);
+        grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+        margin-bottom: var(--space-5);
       }
-      /* Between the name and whatever the card says next, in the muted ink the hints use: it is
-         orienting information, not a claim. */
-      .summary {
-        margin: 0 0 0.35rem;
-        color: var(--ac-muted);
-        font-size: 0.8125rem;
+      /* A card that is a button: the card's look, a button's behaviour. */
+      .acct {
+        display: flex;
+        align-items: center;
+        gap: var(--space-3);
+        width: 100%;
+        min-height: 0;
+        padding: var(--space-4);
+        color: var(--color-text);
+        font: inherit;
+        font-weight: 400;
+        text-align: left;
+        cursor: pointer;
+        transition: border-color var(--transition-fast);
+      }
+      .acct:hover {
+        border-color: var(--color-primary);
+        background: var(--color-surface-raised);
+      }
+      .acct:hover .acct-go {
+        color: var(--color-primary-text);
+      }
+      .acct-icon {
+        display: inline-flex;
+        flex: none;
+        align-items: center;
+        justify-content: center;
+        width: 2.25rem;
+        height: 2.25rem;
+        border-radius: var(--radius-m);
+        color: var(--color-primary-text);
+        background: var(--color-primary-subtle);
+      }
+      .acct-body {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-1);
+        min-width: 0;
+        flex: 1;
+      }
+      .acct-name {
+        font-size: var(--font-size-l);
+        font-weight: 600;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .acct-meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-2);
         font-variant-numeric: tabular-nums;
       }
-      .ac-list h3 {
-        margin: 0 0 0.25rem;
-        display: flex;
-        align-items: center;
-      }
-      /* Beside the word rather than in a reserved column: the two kinds get different glyphs, not
-         one kind an indent and the other a gap. */
-      .ac-list h3 .kind {
-        margin-inline-end: 0.45rem;
-        opacity: 0.75;
-      }
-      .add {
-        margin-block-start: 2rem;
+      .acct-go {
+        flex: none;
+        color: var(--color-text-muted);
       }
       .invite {
-        margin-block-end: 1rem;
-        padding: 0.9rem 1rem;
-        border: 1px solid var(--ac-info-line, rgba(23, 125, 220, 0.35));
-        background: var(--ac-info-soft, rgba(23, 125, 220, 0.12));
-        border-radius: 6px;
-      }
-      .invite h3 {
-        margin: 0 0 0.25rem;
-        font-size: 1rem;
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
-        gap: 0.45rem;
+        gap: var(--space-3);
+        margin-bottom: var(--space-4);
+        border-left: 3px solid var(--tone-info);
       }
-      .invite-actions {
-        margin-block-start: 0.5rem;
+      .invite-icon {
+        color: var(--tone-info);
+      }
+      .invite-text {
         display: flex;
-        gap: 0.5rem;
+        flex-direction: column;
+        flex: 1;
+        min-width: 12rem;
       }
     `,
   ],
@@ -291,12 +297,12 @@ export class SelectAccountComponent implements OnInit {
 
   /** What each account is called and shown as, from the one rule both this and the switcher use. */
   protected readonly label = accountLabel;
-  protected readonly icon = accountIcon;
+  protected readonly icon = accountIconName;
 
   /**
    * What is in the account, as one line, or null when the service did not count.
    *
-   * An EMPTY account says so in words rather than as three zeroes. "0 projects · 0 nodes · 0
+   * An EMPTY account says "No projects" rather than three zeroes. "0 projects · 0 nodes · 0
    * domains" is a row of noughts somebody has to read three times to learn one thing, and it is
    * the state a brand-new account is in — the commonest thing this card will ever show.
    *
@@ -308,26 +314,13 @@ export class SelectAccountComponent implements OnInit {
     const p = a.projectCount;
     const n = a.nodeCount ?? 0;
     const d = a.domainCount ?? 0;
-    if (p === 0 && n === 0 && d === 0) return 'Empty';
+    if (p === 0 && n === 0 && d === 0) return 'No projects';
     const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
     return [plural(p, 'project'), plural(n, 'node'), plural(d, 'domain')].join(' · ');
   }
 
-  /** Personal first: it is the one account everybody has, and the one a new user means. */
-  protected readonly shown = computed(() => {
-    const q = this.query().trim().toLowerCase();
-    const rows = this.accounts.accounts().filter(
-      (a) =>
-        !q ||
-        // The DISPLAYED word is matched too, not only the stored one. The personal account is shown
-        // as "Personal" and its stored name is derived from an address nobody would think to type,
-        // so without this the one account everybody has is the one the filter cannot find.
-        accountLabel(a).toLowerCase().includes(q) ||
-        a.name.toLowerCase().includes(q) ||
-        a.slug.toLowerCase().includes(q),
-    );
-    return [...rows].sort((a, b) => Number(b.kind === 'personal') - Number(a.kind === 'personal'));
-  });
+  /** Personal first, filtered by the rule the switcher uses too. */
+  protected readonly shown = computed(() => filterAccounts(this.accounts.accounts(), this.query()));
 
   // The list is loaded before the first render by app.config's initializer, so there is no
   // ngOnInit here: this screen and the shell's navigation read the same signal, and a second

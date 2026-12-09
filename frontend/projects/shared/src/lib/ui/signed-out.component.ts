@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core';
-import { NzButtonModule } from 'ng-zorro-antd/button';
-import { NzIconModule } from 'ng-zorro-antd/icon';
+import { BrandMark } from '../../kit/brand-mark';
+import { Icon } from '../../kit/icon';
 import { SessionService } from '../core/session.service';
 
 /**
@@ -40,15 +40,15 @@ import { SessionService } from '../core/session.service';
 @Component({
   selector: 'app-signed-out',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [NzButtonModule, NzIconModule],
+  imports: [BrandMark, Icon],
   template: `
     <main class="out">
-      <img class="mark" src="brand/logo.svg" alt="" />
+      <app-brand-mark size="3rem" />
       <h1>{{ product() }}</h1>
       <p>{{ blurb() }}</p>
-      <button nz-button nzType="primary" nzSize="large" (click)="session.signIn()">
-        <span nz-icon nzType="login"></span>
-        Log in or sign up
+      <button type="button" class="primary large" (click)="session.signIn()">
+        <app-icon name="login" />
+        {{ action() }}
       </button>
       <p class="where">You will continue at {{ idpLabel() }}.</p>
     </main>
@@ -58,7 +58,7 @@ import { SessionService } from '../core/session.service';
       .out {
         max-width: 26rem;
         margin: max(8vh, 3rem) auto;
-        padding-inline: var(--ac-page-gutter);
+        padding-inline: var(--space-4);
         text-align: center;
         display: grid;
         justify-items: center;
@@ -68,30 +68,29 @@ import { SessionService } from '../core/session.service';
       /* NO BOX. The mark draws its own rectangle — it is a stroked outline around the
          letterforms, and that outline IS the box. Putting a second one around it gives the corner
          a box inside a box, which is what the shell's bar used to do and why it stopped. */
-      .mark {
-        block-size: 3rem;
-        inline-size: auto;
-        display: block;
-      }
 
       h1 {
         margin: 0.5rem 0 0;
-        font-family: 'Barlow Condensed', Barlow, sans-serif;
-        font-weight: 400;
+        font-weight: 600;
         font-size: 2rem;
         line-height: 1;
-        color: var(--ac-ink);
+        color: var(--color-text);
       }
 
       p {
         margin: 0;
-        color: var(--ac-muted);
+        color: var(--color-text-muted);
       }
 
       /* Named, and named quietly. Somebody about to be sent to another hostname should be able to
          read which one BEFORE they press, not discover it in the address bar afterwards — that is
          the whole difference between a hand-off and a redirect. It is small because it is
          reassurance, not an instruction. */
+      button.large {
+        min-height: 2.75rem;
+        padding-inline: var(--space-5);
+        font-size: var(--font-size-l, 1.0625rem);
+      }
       .where {
         font-size: 0.8125rem;
         opacity: 0.75;
@@ -104,6 +103,9 @@ export class SignedOutComponent {
 
   readonly product = input<string>('AcmeAlias');
   readonly blurb = input<string>('Certificates for domains whose DNS stays where it is.');
+
+  /** The button's label. The staff console says "Sign in": nobody signs up to be staff. */
+  readonly action = input<string>('Log in or sign up');
 
   /** The hostname the hand-off lands on, so the page can name it. */
   readonly idpLabel = input<string>('our sign-in page');

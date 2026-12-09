@@ -1,44 +1,58 @@
-import { Component, computed, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject } from '@angular/core';
 import { NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { filter, map, startWith } from 'rxjs';
-import { NzButtonModule } from 'ng-zorro-antd/button';
-import { NzDropDownModule } from 'ng-zorro-antd/dropdown';
-import { NzIconModule } from 'ng-zorro-antd/icon';
-import { NzMenuModule } from 'ng-zorro-antd/menu';
-import { NzModalModule } from 'ng-zorro-antd/modal';
 import { AccountSwitcherComponent } from './features/accounts/account-switcher.component';
 import { AccountsService } from './features/accounts/accounts.service';
-import { LOW_BALANCE, NavItem, SessionService, ShellComponent, SignedOutComponent } from '@acme/shared';
+import {
+  DialogRef, Dialogs, Icon, LOW_BALANCE, Menu, NavItem, SessionService, ShellComponent, SignedOutComponent, Theme,
+} from '@acme/shared';
+import { Avatar } from '@acme/shared';
 
 /**
- * A personal account's navigation, and a team account's (design C11, tasks 6.2 / 6.2a).
- *
- * THE NAVIGATION IS THE ONE PLACE THINGS ARE LEFT OUT, and it is worth saying why that does not
- * contradict the rule right beside it. Inside a screen a control the caller lacks a grant for
- * stays visible and disabled with a reason (`NOT_PERMITTED`), because an absent button teaches
- * nothing. Navigation is not a set of controls, though — it is the map of the product, and a map
- * with three greyed-out destinations does not read as "you could go here", it reads as clutter
- * on every screen forever, for a customer who may never want any of them.
- *
- * What the disabled-control rule is really protecting is the REMEDY: someone must be able to
- * learn that the capability exists and what would unlock it. One entry that names the remedy
- * does that better than three that describe the lack, so `Upgrade` is the whole message in a
- * personal account — the positive form of the same sentence, pointing at what to do rather than
- * at what is missing.
+ * The navigation lists the places inside the selected account, the same for both kinds
+ * (redesign-ui-idp-kit, "Navigation follows the selected account"). Which account you are in, and
+ * adding a team account, are the account switcher's business in the top bar, not the sidebar's: the
+ * sidebar answers "where in this account am I", and it should not change shape because the account
+ * is personal. What only a team account has (members, roles, system keys) is a part of Settings,
+ * absent for a personal account, which says there once what a team account adds.
  *
  * `Live challenges` is in neither list and its route still exists: deferred, not dropped (6.2d).
  */
 export const PERSONAL_NAV: NavItem[] = [
-  { path: '/projects', label: 'Projects' },
-  { path: '/upgrade', label: 'Upgrade' },
+  { path: '/projects', label: 'Projects', icon: 'projects' },
+  { path: '/audit', label: 'Audit', icon: 'history' },
+  { path: '/settings', label: 'Settings', icon: 'settings' },
 ];
 
 export const TEAM_NAV: NavItem[] = [
-  { path: '/projects', label: 'Projects' },
-  { path: '/audit', label: 'Audit' },
-  { path: '/settings', label: 'Settings' },
+  { path: '/projects', label: 'Projects', icon: 'projects' },
+  { path: '/audit', label: 'Audit', icon: 'history' },
+  { path: '/settings', label: 'Settings', icon: 'settings' },
 ];
+
+/**
+ * "Your session has expired": a dialog there is nothing to go back from, so it is not dismissible —
+ * no ×, no Escape, no click outside (design D3). The only way on is signing in again; the request
+ * that failed was not carried out, and closing the prompt would leave a screen whose every action
+ * fails the same way.
+ */
+@Component({
+  selector: 'app-session-expired',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <p>The last request was not carried out. Sign in to continue where you were.</p>
+    <footer class="kit-dialog-foot">
+      <button type="button" class="primary" (click)="session.signIn()">Sign in again</button>
+    </footer>
+  `,
+})
+export class SessionExpiredComponent {
+  protected readonly session = inject(SessionService);
+}
+
+/** The picker is `/accounts` itself; `/accounts/new` (creating a team account) is a page like any other. */
+const isPicker = (url: string) => /^\/accounts(?:[?#]|$)/.test(url);
 
 @Component({
   selector: 'app-root',
@@ -47,20 +61,51 @@ export const TEAM_NAV: NavItem[] = [
     RouterOutlet,
     RouterLink,
     ShellComponent,
-    NzButtonModule,
-    NzDropDownModule,
-    NzIconModule,
-    NzMenuModule,
-    NzModalModule,
+    Avatar,
+    Icon,
+    Menu,
     AccountSwitcherComponent,
   ],
   templateUrl: './app.component.html',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrl: './app.component.css',
 })
 export class AppComponent {
   readonly session = inject(SessionService);
   readonly accounts = inject(AccountsService);
+  readonly theme = inject(Theme);
   private readonly router = inject(Router);
+  private readonly dialogs = inject(Dialogs);
+  private expiredRef: DialogRef<void> | null = null;
+
+  constructor() {
+    // The expiry prompt follows the session's flag: opened once when it turns true, closed if it
+    // is ever cleared (a fresh sign-in in another tab).
+    effect(() => {
+      if (this.session.expired()) {
+        this.expiredRef ??= this.dialogs.open(SessionExpiredComponent, {
+          title: 'Your session has expired',
+          dismissible: false,
+          width: '26rem',
+        });
+      } else if (this.expiredRef) {
+        this.expiredRef.close();
+        this.expiredRef = null;
+      }
+    });
+  }
+
+  /**
+   * What the user menu says under the name: the roles held IN THE SELECTED ACCOUNT, named by
+   * whoever owns it. The identity-provider groups that used to grant them are printed nowhere any
+   * more, because they grant nothing (design C10). A personal account has no roles at all — its
+   * owner's authority is the account (design C9) — so it says nothing there.
+   */
+  readonly rolesHere = computed(() => {
+    const account = this.accounts.current();
+    if (!account || account.kind !== 'team') return [];
+    return this.session.me()?.roles ?? [];
+  });
 
   /**
    * The navigation of the SELECTED ACCOUNT, recomputed when the selection changes — which is
@@ -100,10 +145,10 @@ export class AppComponent {
   private readonly onPicker = toSignal(
     this.router.events.pipe(
       filter((e): e is NavigationEnd => e instanceof NavigationEnd),
-      map((e) => e.urlAfterRedirects.startsWith('/accounts')),
-      startWith(this.router.url.startsWith('/accounts')),
+      map((e) => isPicker(e.urlAfterRedirects)),
+      startWith(isPicker(this.router.url)),
     ),
-    { initialValue: this.router.url.startsWith('/accounts') },
+    { initialValue: isPicker(this.router.url) },
   );
 
   /**

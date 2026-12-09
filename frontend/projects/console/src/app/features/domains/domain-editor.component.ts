@@ -1,12 +1,10 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { NzAlertModule } from 'ng-zorro-antd/alert';
-import { NzButtonModule } from 'ng-zorro-antd/button';
-import { NzCheckboxModule } from 'ng-zorro-antd/checkbox';
-import { NzFormModule } from 'ng-zorro-antd/form';
-import { NzInputModule } from 'ng-zorro-antd/input';
-import { NZ_MODAL_DATA, NzModalRef, NzModalService } from 'ng-zorro-antd/modal';
-import { ApiService, DomainCreateRequest, DomainCreated, WILDCARD_NOTES, apiErrorMessage, wildcardOf, domainNameProblem, normalizeDomain } from '@acme/shared';
+import {
+  ApiService, DIALOG_DATA, DialogRef, Dialogs, DomainCreateRequest, DomainCreated, Field, HelpHintComponent, WILDCARD_NOTES,
+  apiErrorMessage, wildcardOf, domainNameProblem, normalizeDomain,
+} from '@acme/shared';
+
 export interface DomainCreateData {
   projectId: string;
 }
@@ -25,129 +23,80 @@ export interface DomainCreateData {
  */
 @Component({
   selector: 'app-domain-editor',
-  imports: [
-    FormsModule,
-    NzAlertModule,
-    NzButtonModule,
-    NzCheckboxModule,
-    NzFormModule,
-    NzInputModule,
-  ],
+  imports: [FormsModule, Field, HelpHintComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <form nz-form nzLayout="vertical" class="ac-modal-form" (ngSubmit)="submit()">
-      <nz-form-item>
-        <nz-form-label nzRequired>Domain name</nz-form-label>
-        <nz-form-control
-          [nzValidateStatus]="clientProblem() ? 'error' : 'success'"
-          [nzErrorTip]="clientProblem() ?? ''"
-        >
-          <input
-            nz-input
-            [ngModel]="name"
-            (ngModelChange)="onName($event)"
-            name="name"
-            placeholder="shop.example.com"
-            autocomplete="off"
-          />
-        </nz-form-control>
-      </nz-form-item>
+    <form class="kit-form" (ngSubmit)="submit()">
+      <app-field label="Domain name" [error]="clientProblem()">
+        <input
+          [ngModel]="name"
+          (ngModelChange)="onName($event)"
+          name="name"
+          placeholder="shop.example.com"
+          autocomplete="off"
+          required
+        />
+      </app-field>
 
-      <nz-form-item>
-        <nz-form-control>
-          <!-- eslint-disable-next-line @angular-eslint/template/label-has-associated-control --
-               nz-checkbox renders its own <input> inside this label and owns the association; the
-               rule cannot see through the directive. -->
-          <label nz-checkbox name="includeWildcard" [(ngModel)]="includeWildcard">
+      <div>
+        <div class="wild">
+          <label class="kit-check">
+            <input type="checkbox" name="includeWildcard" [(ngModel)]="includeWildcard" />
             {{ wildcardLabel() }}
           </label>
-          @if (absorbed()) {
-            <p class="hint absorbed">
-              You typed a wildcard. It moved to the box above — the name and its wildcard share one
-              delegation, so this adds both and asks nothing more of your DNS.
-            </p>
-          }
-          <p class="hint">
-            A wildcard covers every host exactly one label under the domain, and needs its own
-            address records in the DNS plan the customer publishes.
-          </p>
-        </nz-form-control>
-      </nz-form-item>
-
-      <ul class="notes">
-        @for (note of wildcardNotes; track note) {
-          <li>{{ note }}</li>
+          <!-- The reference text about what a wildcard covers, as a hint rather than three lines
+               under the box. -->
+          <app-help-hint heading="Wildcards" [paragraphs]="wildcardHelp" />
+        </div>
+        @if (absorbed()) {
+          <p class="kit-hint absorbed">Your * moved to this box. The name and its wildcard share one delegation.</p>
         }
-      </ul>
+      </div>
 
       @if (serverError(); as msg) {
-        <nz-alert nzType="error" [nzMessage]="msg" nzShowIcon />
+        <p class="kit-msg bad">{{ msg }}</p>
       }
 
       @if (warnings().length) {
-        <nz-alert nzType="warning" nzShowIcon [nzMessage]="warningList" />
-        <ng-template #warningList>
+        <div class="kit-msg warn">
           <ul class="warnings">
             @for (w of warnings(); track w) {
               <li>{{ w }}</li>
             }
           </ul>
-        </ng-template>
+        </div>
       }
 
-      <div class="actions">
+      <footer class="kit-dialog-foot">
         @if (done()) {
-          <button nz-button nzType="primary" type="button" (click)="ref.close(true)">Close</button>
+          <button class="primary" type="button" (click)="ref.close(true)">Close</button>
         } @else {
-          <button nz-button type="button" (click)="ref.close(false)">Cancel</button>
-          <button
-            nz-button
-            nzType="primary"
-            type="submit"
-            [nzLoading]="submitting()"
-            [disabled]="!name.trim() || !!clientProblem()"
-          >
-            Add domain
+          <button type="button" (click)="ref.close(false)">Cancel</button>
+          <button class="primary" type="submit" [disabled]="submitting() || !name.trim() || !!clientProblem()">
+            {{ submitting() ? 'Adding…' : 'Add domain' }}
           </button>
         }
-      </div>
+      </footer>
     </form>
   `,
-  styles: [
-    `
-      .hint {
-        margin: 0.25rem 0 0;
-        font-size: 0.8125rem;
-        color: rgb(255 255 255 / 45%);
-      }
-      .notes {
-        margin: 0 0 1rem;
-        padding-left: 1.1rem;
-        font-size: 0.8125rem;
-        color: rgb(255 255 255 / 45%);
-      }
-      .warnings {
-        margin: 0;
-        padding-left: 1.1rem;
-      }
-      .actions {
-        display: flex;
-        justify-content: flex-end;
-        gap: 0.5rem;
-        margin-top: 1.5rem;
-      }
-      nz-alert {
-        display: block;
-        margin-bottom: 0.75rem;
-      }
-    `,
-  ],
+  styles: `
+    .kit-form { max-width: none; }
+    .kit-dialog-foot { margin-top: var(--space-2); }
+    .wild { display: flex; align-items: center; }
+    .absorbed { margin: var(--space-1) 0 0; }
+    .kit-msg { margin: 0; }
+    .warnings { margin: 0; padding-left: 1.1rem; }
+  `,
 })
 export class DomainEditorComponent {
   private readonly api = inject(ApiService);
-  readonly ref = inject(NzModalRef<DomainEditorComponent, boolean>);
-  readonly data = inject<DomainCreateData>(NZ_MODAL_DATA);
+  readonly ref = inject(DialogRef<boolean>);
+  readonly data = inject(DIALOG_DATA) as DomainCreateData;
 
-  readonly wildcardNotes = WILDCARD_NOTES;
+  readonly wildcardHelp = [
+    'A wildcard covers every host exactly one label under the domain, and needs its own address records in the DNS plan.',
+    ...WILDCARD_NOTES,
+  ];
   readonly submitting = signal(false);
   readonly serverError = signal<string | null>(null);
   readonly warnings = signal<string[]>([]);
@@ -240,13 +189,11 @@ export class DomainEditorComponent {
   }
 }
 
-/** Opens the editor; `afterClose` emits true when a domain was created. */
-export function openDomainEditor(modal: NzModalService, projectId: string) {
-  return modal.create<DomainEditorComponent, DomainCreateData>({
-    nzTitle: 'Add domain',
-    nzContent: DomainEditorComponent,
-    nzData: { projectId },
-    nzFooter: null,
-    nzWidth: 520,
-  }) as NzModalRef<DomainEditorComponent, boolean | undefined>;
+/** Opens the editor; `closed` resolves true when a domain was created. */
+export function openDomainEditor(dialogs: Dialogs, projectId: string) {
+  return dialogs.open<DomainEditorComponent, DomainCreateData, boolean>(DomainEditorComponent, {
+    title: 'Add domain',
+    data: { projectId },
+    width: '32rem',
+  });
 }

@@ -1,20 +1,18 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { NzButtonModule } from 'ng-zorro-antd/button';
-import { NzFormModule } from 'ng-zorro-antd/form';
-import { NzIconModule } from 'ng-zorro-antd/icon';
-import { NzInputModule } from 'ng-zorro-antd/input';
-import { NzSwitchModule } from 'ng-zorro-antd/switch';
-import { NzTagModule } from 'ng-zorro-antd/tag';
-import { NZ_MODAL_DATA, NzModalRef, NzModalService } from 'ng-zorro-antd/modal';
-import { ApiKeyCreated, ApiService, LBNode, apiErrorMessage } from '@acme/shared';
+import { ApiKeyCreated, ApiService, DIALOG_DATA, DialogRef, Dialogs, Field, HelpHintComponent, Icon, LBNode, Toggle, apiErrorMessage, roleLabel } from '@acme/shared';
+import { Role } from '../roles/roles.models';
+
 export interface ApiKeyCreateData {
-  projectId: string;
+  /** The project a project key is bound to. Absent: a system key, which holds a role instead. */
+  projectId?: string;
   /**
    * The project's nodes — and this modal now uses them only to SAY what the switch below would
    * permit. It does not copy them anywhere.
    */
-  nodes: LBNode[];
+  nodes?: LBNode[];
+  /** The roles a system key may hold (design K6: a system key holds a role, not grants). */
+  roles?: Role[];
 }
 
 /**
@@ -33,141 +31,137 @@ export interface ApiKeyCreateData {
  *
  * The hand-typed CIDR list stays, for the cases the switch cannot express: a NAT gateway, an
  * egress range, a bastion. It is a different thing from the switch and is not mixed with it.
+ *
+ * THE SAME DIALOG MAKES A SYSTEM KEY, so the two kinds are made the same way: without a project it
+ * asks for a role (required: a key needs one before it can exist) and drops the node switch, which
+ * has no project to follow.
  */
 @Component({
   selector: 'app-apikey-create-modal',
-  imports: [FormsModule, NzButtonModule, NzFormModule, NzIconModule, NzInputModule, NzSwitchModule, NzTagModule],
+  imports: [FormsModule, Field, HelpHintComponent, Icon, Toggle],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <form nz-form nzLayout="vertical" class="ac-modal-form" (ngSubmit)="save()">
-      <nz-form-item>
-        <nz-form-label>Note</nz-form-label>
-        <nz-form-control nzExtra="What this key is for — shown in the key list and the audit trail.">
-          <input nz-input name="note" [(ngModel)]="note" autocomplete="off" />
-        </nz-form-control>
-      </nz-form-item>
+    <form class="kit-form" (ngSubmit)="save()">
+      <app-field label="Note">
+        <input name="note" [(ngModel)]="note" placeholder="e.g. gateway renewals" autocomplete="off" />
+      </app-field>
 
-      <nz-form-item>
-        <nz-form-label>Expires in</nz-form-label>
-        <nz-form-control nzExtra="A Go duration such as 720h. Leave blank for a key that never expires.">
-          <input nz-input name="expiresIn" [(ngModel)]="expiresIn" placeholder="720h" autocomplete="off" />
-        </nz-form-control>
-      </nz-form-item>
+      @if (system) {
+        <app-field label="Role">
+          <select name="roleId" [(ngModel)]="roleId" required>
+            <option [ngValue]="null" disabled>Choose a role</option>
+            @for (r of data.roles ?? []; track r.id) {
+              <option [ngValue]="r.id">{{ roleLabel(r.name) }}</option>
+            }
+          </select>
+        </app-field>
+      }
 
-      <nz-form-item>
-        <nz-form-label>Restrict to this project's nodes</nz-form-label>
-        <nz-form-control>
-          @if (nodeAddresses().length) {
-            <!-- eslint-disable-next-line @angular-eslint/template/label-has-associated-control --
-         nz-switch renders its own control inside this label and owns the association; the
-         rule cannot see through the directive. -->
-            <label class="pin">
-              <nz-switch nzSize="small" name="restrictToNodes" [(ngModel)]="restrictToNodes" />
-              Only accept requests from this project's node addresses
-            </label>
-            <p class="ac-hint pin-hint">
-              Currently {{ nodeAddresses().join(', ') }} — and it follows the project: add a node
-              and the new node works, with no change here. A leaked secret is useless from anywhere
-              else.
-            </p>
-            <p class="ac-hint pin-hint">
-              The address compared is the one the request ARRIVES FROM. Behind NAT, a CDN or an
-              egress gateway that is not the address configured on the node, and this would refuse
-              everything while looking correct — the key's row shows the address actually seen when
-              that happens.
-            </p>
-          } @else {
-            <!--
-              Design K4: the switch is not offered as an inert control here. "Only from my nodes"
-              with no nodes means "from nowhere", which is the correct reading and a trap if it is
-              only correct — somebody's first act on a new project may well be to make a key before
-              adding a node, and they would meet a refusal that reads as a broken key.
-            -->
-            <p class="ac-hint">
-              This project has no node addresses yet, so there is nothing to permit. Add a node and
-              this becomes available.
-            </p>
+      <!-- A short list instead of a typed duration: the service still takes Go durations, and these
+           are the ones people pick. -->
+      <app-field label="Expires">
+        <select name="expiresIn" [(ngModel)]="expiresIn">
+          @for (o of expiryOptions; track o.value) {
+            <option [ngValue]="o.value">{{ o.label }}</option>
           }
-        </nz-form-control>
-      </nz-form-item>
+        </select>
+      </app-field>
 
-      <nz-form-item>
-        <nz-form-label>Source-address restrictions (CIDR)</nz-form-label>
-        <nz-form-control nzExtra="For anything the switch above cannot express — a NAT gateway, an egress range. No restriction means the key works from anywhere.">
-          @if (networks().length) {
-            <div class="chips">
-              @for (n of networks(); track n; let i = $index) {
-                <nz-tag nzColor="blue" [nzMode]="'closeable'" (nzOnClose)="removeNetwork(i)">{{ n }}</nz-tag>
-              }
-            </div>
-          }
-
-          <div class="cidr-row">
-            <input
-              nz-input
-              name="cidr"
-              [(ngModel)]="cidrInput"
-              placeholder="203.0.113.0/24"
-              autocomplete="off"
-              (keydown.enter)="$event.preventDefault(); addNetworkFromInput()"
+      @if (!system) {
+      <div>
+        @if (nodeAddresses().length) {
+          <div class="pin">
+            <app-toggle name="restrictToNodes" [(ngModel)]="restrictToNodes">Only from this project's nodes</app-toggle>
+            <app-help-hint
+              heading="Only from this project's nodes"
+              [paragraphs]="[
+                'Now: ' + nodeAddresses().join(', '),
+                'It follows the project: add a node and the new node works, with no change here. A leaked secret is useless from anywhere else.',
+                'The address compared is the one the request arrives from. Behind NAT, a CDN or an egress gateway that is not the address on the node, and every request is refused; the key’s row then shows the address actually seen.'
+              ]"
             />
-            <button nz-button type="button" (click)="addNetworkFromInput()">Add</button>
           </div>
-        </nz-form-control>
-      </nz-form-item>
+        } @else {
+          <!--
+            Design K4: the switch is not offered as an inert control here. "Only from my nodes"
+            with no nodes means "from nowhere", which is the correct reading and a trap if it is
+            only correct — somebody's first act on a new project may well be to make a key before
+            adding a node, and they would meet a refusal that reads as a broken key.
+          -->
+          <p class="kit-hint pin-hint">Add a node to limit the key to node addresses.</p>
+        }
+      </div>
+      }
+
+      <app-field label="Allowed networks" [optional]="true">
+        @if (networks().length) {
+          <div class="chips">
+            @for (n of networks(); track n; let i = $index) {
+              <span class="kit-pill kit-mono">
+                {{ n }}
+                <button type="button" class="chip-x" [attr.aria-label]="'Remove ' + n" (click)="removeNetwork(i)"><app-icon name="x" /></button>
+              </span>
+            }
+          </div>
+        }
+        <div class="cidr-row">
+          <input
+            name="cidr"
+            class="kit-mono"
+            [(ngModel)]="cidrInput"
+            placeholder="203.0.113.0/24"
+            autocomplete="off"
+            (keydown.enter)="$event.preventDefault(); addNetworkFromInput()"
+          />
+          <button type="button" (click)="addNetworkFromInput()">Add</button>
+          <app-help-hint heading="Allowed networks" [paragraphs]="['CIDR ranges, for a NAT gateway or an egress range. None: any address.']" />
+        </div>
+      </app-field>
 
       @if (error(); as msg) {
-        <p class="ac-error">{{ msg }}</p>
+        <p class="kit-msg bad">{{ msg }}</p>
       }
 
-      <div class="actions">
-        <button nz-button type="button" (click)="ref.close()">Cancel</button>
-        <button nz-button nzType="primary" type="submit" [nzLoading]="saving()">Create key</button>
-      </div>
+      <footer class="kit-dialog-foot">
+        <button type="button" (click)="ref.close()">Cancel</button>
+        <button class="primary" type="submit" [disabled]="saving() || (system && !roleId)">Create key</button>
+      </footer>
     </form>
   `,
-  styles: [
-    `
-      .pin {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-      }
-      .pin-hint {
-        margin: 0.25rem 0 0.5rem;
-      }
-      .chips {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.25rem;
-        margin-bottom: 0.5rem;
-      }
-      .add {
-        cursor: pointer;
-      }
-      .cidr-row {
-        display: flex;
-        gap: 0.5rem;
-      }
-      .actions {
-        display: flex;
-        justify-content: flex-end;
-        gap: 0.5rem;
-        margin-top: 1.5rem;
-      }
-    `,
-  ],
+  styles: `
+    .kit-form { max-width: none; }
+    select { width: 100%; }
+    .kit-dialog-foot { margin-top: var(--space-2); }
+    .pin { display: flex; align-items: center; }
+    .pin-hint { margin: var(--space-1) 0 0; }
+    .chips { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-bottom: var(--space-2); }
+    .chip-x { min-height: 0; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
+    .cidr-row { display: flex; align-items: center; gap: var(--space-2); }
+  `,
 })
 export class ApiKeyCreateModalComponent {
   private readonly api = inject(ApiService);
-  readonly ref = inject(NzModalRef<ApiKeyCreateModalComponent, ApiKeyCreated | undefined>);
-  readonly data = inject<ApiKeyCreateData>(NZ_MODAL_DATA);
+  readonly ref = inject(DialogRef<ApiKeyCreated>);
+  readonly data = inject(DIALOG_DATA) as ApiKeyCreateData;
 
   readonly saving = signal(false);
   readonly error = signal<string | null>(null);
   readonly networks = signal<string[]>([]);
 
+  /** No project: a system key. */
+  readonly system = !this.data.projectId;
+  protected readonly roleLabel = roleLabel;
+  roleId: string | null = null;
+
   note = '';
+  /** A Go duration as the service takes it; '' is never. */
   expiresIn = '';
+  protected readonly expiryOptions = [
+    { value: '', label: 'Never' },
+    { value: '720h', label: '30 days' },
+    { value: '2160h', label: '90 days' },
+    { value: '8760h', label: '1 year' },
+  ];
   cidrInput = '';
   /**
    * The common case, as one boolean sent to the service. Nothing is copied out of `nodes` — that
@@ -182,7 +176,7 @@ export class ApiKeyCreateModalComponent {
    */
   readonly nodeAddresses = computed(() => {
     const addrs: string[] = [];
-    for (const n of this.data.nodes) {
+    for (const n of this.data.nodes ?? []) {
       if (n.ipv4) addrs.push(n.ipv4);
       if (n.ipv6) addrs.push(n.ipv6);
     }
@@ -205,16 +199,23 @@ export class ApiKeyCreateModalComponent {
   }
 
   save(): void {
-    if (this.saving()) return;
+    if (this.saving() || (this.system && !this.roleId)) return;
     this.saving.set(true);
     this.error.set(null);
-    this.api
-      .post<ApiKeyCreated>(`/projects/${this.data.projectId}/keys`, {
-        note: this.note,
-        expiresIn: this.expiresIn,
-        restrictToNodes: this.restrictToNodes,
-        networks: this.networks(),
-      })
+    const req = this.system
+      ? this.api.post<ApiKeyCreated>('/keys', {
+          note: this.note,
+          roleId: this.roleId,
+          expiresIn: this.expiresIn,
+          networks: this.networks(),
+        })
+      : this.api.post<ApiKeyCreated>(`/projects/${this.data.projectId}/keys`, {
+          note: this.note,
+          expiresIn: this.expiresIn,
+          restrictToNodes: this.restrictToNodes,
+          networks: this.networks(),
+        });
+    req
       .subscribe({
         next: (created) => this.ref.close(created),
         error: (err) => {
@@ -225,12 +226,10 @@ export class ApiKeyCreateModalComponent {
   }
 }
 
-export function openApiKeyCreateModal(modal: NzModalService, data: ApiKeyCreateData) {
-  return modal.create<ApiKeyCreateModalComponent, ApiKeyCreateData>({
-    nzTitle: 'New project key',
-    nzContent: ApiKeyCreateModalComponent,
-    nzData: data,
-    nzFooter: null,
-    nzWidth: 520,
-  }) as NzModalRef<ApiKeyCreateModalComponent, ApiKeyCreated | undefined>;
+export function openApiKeyCreateModal(dialogs: Dialogs, data: ApiKeyCreateData) {
+  return dialogs.open<ApiKeyCreateModalComponent, ApiKeyCreateData, ApiKeyCreated>(ApiKeyCreateModalComponent, {
+    title: data.projectId ? 'New project key' : 'New system key',
+    data,
+    width: '32rem',
+  });
 }

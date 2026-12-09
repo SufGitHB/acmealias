@@ -11,7 +11,7 @@ import { AccountsService } from './accounts.service';
  * what stops a deep link from rendering that refusal as if it were a wall the user could get
  * past by asking someone.
  *
- * It sends the user to `/upgrade` rather than to `/forbidden` for the same reason: the remedy is
+ * It sends the user to `/accounts/new` rather than to `/forbidden` for the same reason: the remedy is
  * a different kind of account, and there is nobody to ask for a grant in an account of one.
  *
  * Client-side and advisory, like every guard here. The enforcement is in the service, where a
@@ -26,7 +26,7 @@ export const teamAccountGuard: CanActivateFn = (_route, state) => {
   // The screen that was asked for travels with the redirect, so the page it lands on can say
   // which capability is missing instead of leaving somebody to work out why they moved. A
   // redirect that arrives silently reads as a bug in the console.
-  return router.createUrlTree(['/upgrade'], { queryParams: { from: state.url } });
+  return router.createUrlTree(['/accounts/new'], { queryParams: { from: state.url } });
 };
 
 /**

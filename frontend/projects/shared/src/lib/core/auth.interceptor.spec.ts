@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { ApiService } from './api.service';
 import { provideRouter } from '@angular/router';
-import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpClient, provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { authInterceptor } from './auth.interceptor';
 import { SessionService } from './session.service';
@@ -10,13 +10,13 @@ describe('authInterceptor', () => {
   let http: HttpClient;
   let backend: HttpTestingController;
   let session: SessionService;
-  let signIn: jasmine.Spy;
+  let signIn: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
-        provideHttpClient(withInterceptors([authInterceptor])),
+        provideHttpClient(withXhr(), withInterceptors([authInterceptor])),
         provideHttpClientTesting(),
       ],
     });
@@ -25,13 +25,13 @@ describe('authInterceptor', () => {
     TestBed.inject(ApiService).setAccount('00000000-0000-7000-8000-0000000000a1');
     session = TestBed.inject(SessionService);
     // signIn hands the browser to the backend's login route; karma must not actually navigate.
-    signIn = spyOn(session, 'signIn');
+    signIn = vi.spyOn(session, 'signIn');
   });
 
   afterEach(() => backend.verify());
 
   function fail401(url = '/api/v1/accounts/00000000-0000-7000-8000-0000000000a1/projects') {
-    const failed = jasmine.createSpy('error');
+    const failed = vi.fn();
     http.get(url).subscribe({ error: failed });
     backend.expectOne(url).flush({ message: 'no' }, { status: 401, statusText: 'Unauthorized' });
     return failed;
@@ -48,23 +48,23 @@ describe('authInterceptor', () => {
     // anything the person did. Signing in is SignedOutComponent's, on a screen with a button.
     const failed = fail401();
     expect(signIn).not.toHaveBeenCalled();
-    expect(session.expired()).toBeFalse();
+    expect(session.expired()).toBe(false);
     expect(failed).toHaveBeenCalled();
   });
 
   it('prompts instead of navigating when a session expires mid-use', () => {
     session.me.set({ subject: 'idp|test', displayName: 'Test', groups: [], roles: ['READ_ONLY'], selectedAccountId: 'acct-1', permissions: [], monetized: false });
     fail401();
-    expect(session.expired()).toBeTrue();
+    expect(session.expired()).toBe(true);
     expect(signIn).not.toHaveBeenCalled();
   });
 
   it('leaves other failures alone', () => {
-    const failed = jasmine.createSpy('error');
+    const failed = vi.fn();
     http.get('/api/v1/accounts/00000000-0000-7000-8000-0000000000a1/projects').subscribe({ error: failed });
     backend.expectOne('/api/v1/accounts/00000000-0000-7000-8000-0000000000a1/projects').flush({ message: 'nope' }, { status: 403, statusText: 'Forbidden' });
     expect(signIn).not.toHaveBeenCalled();
-    expect(session.expired()).toBeFalse();
+    expect(session.expired()).toBe(false);
     expect(failed).toHaveBeenCalled();
   });
 });

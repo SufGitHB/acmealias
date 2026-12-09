@@ -1,180 +1,158 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
+import { EmptyState } from '@acme/shared';
 import { FormsModule } from '@angular/forms';
-import { NzButtonModule } from 'ng-zorro-antd/button';
-import { NzIconModule } from 'ng-zorro-antd/icon';
-import { NzInputModule } from 'ng-zorro-antd/input';
-import { NzModalService } from 'ng-zorro-antd/modal';
-import { NzTableModule, NzTableQueryParams } from 'ng-zorro-antd/table';
-import { NzToolTipModule } from 'ng-zorro-antd/tooltip';
-import { NzAlertModule } from 'ng-zorro-antd/alert';
-import { apiErrorMessage, ApiService, CAN_ADMIN_PROJECT, InfoBoxComponent, may, openNameSlugModal, PageHeaderComponent, Project, SessionService } from '@acme/shared';
+import {
+  apiErrorMessage,
+  ApiService,
+  CAN_ADMIN_PROJECT,
+  Dialogs,
+  Icon,
+  may,
+  OffsetPaging,
+  openNameSlugModal,
+  PageHeaderComponent,
+  Pager,
+  Project,
+  SessionService,
+  Tooltip,
+} from '@acme/shared';
 /** 19.1 — the project list: filter, page, and create through a modal (creation is ADMIN-only, D10). */
 @Component({
   selector: 'app-project-list',
-  imports: [
-    RouterLink,
-    FormsModule,
-    DatePipe,
-    PageHeaderComponent,
-    NzButtonModule,
-    NzIconModule,
-    NzInputModule,
-    NzTableModule,
-    NzToolTipModule,
-    NzAlertModule,
-    InfoBoxComponent,
-  ],
+  imports: [RouterLink, FormsModule, DatePipe, PageHeaderComponent, Icon, Pager, Tooltip, EmptyState],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  styles: `
+    .pills { display: inline-flex; align-items: center; gap: var(--space-1); }
+    @media (max-width: 37.5rem) {
+      td.created { color: var(--color-text-muted); font-size: var(--font-size-s); }
+    }
+  `,
   template: `
     <app-page-header [crumbs]="[{ label: 'Projects' }]" title="Projects" [subtitle]="subtitle()" />
 
-    <div class="ac-filters">
-      <nz-input-group class="ac-grow" [nzPrefix]="searchIcon" [nzSuffix]="query ? clearIcon : undefined">
-        <input
-          nz-input
-          name="q"
-          [(ngModel)]="query"
-          (ngModelChange)="onQueryChange()"
-          placeholder="Filter by slug or name"
-          autocomplete="off"
-        />
-      </nz-input-group>
-      <ng-template #searchIcon><span nz-icon nzType="search"></span></ng-template>
-      <ng-template #clearIcon>
-        <button type="button" class="clear" aria-label="Clear filter" (click)="clearQuery()">
-          <span nz-icon nzType="close-circle"></span>
-        </button>
-      </ng-template>
-
-      <button
-        class="ac-spacer"
-        nz-button
-        nzType="primary"
-        [disabled]="!canCreateProjects()"
-        nz-tooltip
-        [nzTooltipTitle]="canCreateProjects() ? null : NOT_PERMITTED_PROJECT"
-        (click)="create()"
-      >
-        <span nz-icon nzType="plus"></span>
-        New project
-      </button>
-    </div>
-
     @if (error(); as msg) {
-      <p class="ac-error">{{ msg }}</p>
+      <p class="kit-msg bad">{{ msg }}</p>
     }
 
-    <!--
-      THE EMPTY ACCOUNT IS THE ONE SCREEN WITH NOTHING TO READ, and it is the first screen
-      somebody sees. The table's "No projects" is a true statement that answers no question: the
-      person looking at it does not yet know what a project is, so telling them there are none of
-      them is telling them nothing.
-
-      It shows only when the account really is empty — not when a filter matched nothing, where
-      the reader has already seen the list and needs their filter back rather than an
-      explanation. Hence showIntro() rather than a bare length check.
-    -->
-    @if (showIntro()) {
-      <app-info-box class="intro" key="what-is-a-project" heading="What is a project?" [body]="intro" />
-      <ng-template #intro>
-        <p>
-          A project is one deployment held together: the load balancer nodes that terminate TLS,
-          the domains they answer for, and the API keys their ACME clients authenticate with. Most
-          accounts have one per environment — production, staging — rather than one per domain.
-        </p>
-        <p>
-          The grouping is what enforces the boundary. A key belonging to a project can publish a
-          challenge only for domains in that same project, and we serve only what such a key
-          published. A key from staging asking us to answer for a production domain is refused —
-          not filtered out of a view, refused at the door — so a compromised staging deployment
-          cannot obtain a certificate for a name it was never meant to have.
-        </p>
-        <p>
-          Keys can be narrowed further. A key may be restricted to the CIDR ranges you name, and to
-          the addresses of this project's own nodes, so a secret that leaks out of your network
-          cannot be used from outside it.
-        </p>
-        <p>
-          Nothing about your DNS is stored here beyond one label per domain. You publish a single
-          CNAME per domain, once; after that every renewal happens without you.
-        </p>
-      </ng-template>
-    }
-
-    <nz-table
-      class="ac-table"
-      nzSize="small"
-      nzBordered
-      [nzData]="projects()"
-      [nzLoading]="loading()"
-      [nzFrontPagination]="false"
-      [nzTotal]="total()"
-      [nzPageIndex]="pageIndex()"
-      [nzPageSize]="pageSize()"
-      [nzPageSizeOptions]="[25, 50, 100]"
-      [nzShowSizeChanger]="true"
-      [nzShowTotal]="rangeTemplate"
-      (nzQueryParams)="onQueryParams($event)"
-    >
-      <thead>
-        <tr>
-          <th nzWidth="14rem">Slug</th>
-          <th>Name</th>
-          <th nzWidth="18rem">Contents</th>
-          <th nzWidth="16rem">Created</th>
-        </tr>
-      </thead>
-      <tbody>
-        @for (p of projects(); track p.id) {
-          <tr>
-            <td><a [routerLink]="['/projects', p.id]">{{ p.slug }}</a></td>
-            <td>{{ p.name }}</td>
-            <td class="ac-nowrap" [class.ac-hint]="isEmpty(p)">{{ contents(p) }}</td>
-            <td class="ac-nowrap">{{ p.createdAt | date: 'medium' }}</td>
-          </tr>
+    <section class="kit-card flush">
+      <div class="kit-toolbar">
+        <label class="kit-search grow">
+          <app-icon name="search" />
+          <input
+            type="search"
+            name="q"
+            aria-label="Filter projects"
+            [(ngModel)]="query"
+            (ngModelChange)="onQueryChange()"
+            placeholder="Filter by slug or name"
+            autocomplete="off"
+          />
+        </label>
+        <!-- The tooltip sits on a wrapper: a disabled button gets no pointer events, and the
+             reason it is disabled is the thing worth saying. -->
+        <!-- One primary action per area: on an empty account it is in the empty state below. -->
+        @if (!showIntro()) {
+          <span class="end" [appTooltip]="canCreateProjects() ? null : NOT_PERMITTED_PROJECT">
+            <button type="button" class="primary" [disabled]="!canCreateProjects()" (click)="create()">
+              <app-icon name="plus" /> New project
+            </button>
+          </span>
         }
-      </tbody>
-    </nz-table>
+      </div>
 
-    <ng-template #rangeTemplate let-range="range" let-total>
-      {{ range[0] }}–{{ range[1] }} of {{ total }}
-    </ng-template>
+      <div class="kit-table-scroll">
+        <table class="kit-table kit-table-stack" style="--table-min: 30rem" [attr.aria-busy]="paging.loading()">
+          <colgroup><col /><col style="width: 16rem" /><col class="date" /></colgroup>
+          <thead>
+            <tr>
+              <th scope="col">Project</th>
+              <th scope="col">Contents</th>
+              <th scope="col">Created</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (p of paging.items(); track p.id) {
+              <tr>
+                <td class="kit-clip-lines">
+                  <!-- The name's link stretches over the row: the whole row opens the project. -->
+                  <a class="kit-row-link" [routerLink]="['/projects', p.id]">{{ p.name }}</a>
+                  <span class="kit-hint kit-mono">{{ p.slug }}</span>
+                </td>
+                <!-- No per-cell labels: stacked on a phone, the pills and the date flow on one line
+                     under the name (.stack-inline), where a "CONTENTS" label would only push them apart. -->
+                <td class="kit-nowrap stack-inline">
+                  @if (p.nodeCount !== undefined && p.domainCount !== undefined) {
+                    <span class="pills">
+                      <span class="kit-pill">@if (!p.nodeCount) {<span class="kit-dot warn"></span>}{{ plural(p.nodeCount, 'node') }}</span>
+                      <span class="kit-pill">@if (!p.domainCount) {<span class="kit-dot warn"></span>}{{ plural(p.domainCount, 'domain') }}</span>
+                      @if (p.domainsWaiting) {
+                        <a class="kit-pill warn" [routerLink]="['/projects', p.id]" [queryParams]="{ tab: 'domains' }"
+                          appTooltip="Domains without a working CNAME">{{ p.domainsWaiting }} waiting</a>
+                      }
+                    </span>
+                  }
+                </td>
+                <td class="kit-nowrap stack-inline created" [title]="p.createdAt | date: 'medium'">{{ p.createdAt | date: 'mediumDate' }}</td>
+              </tr>
+            } @empty {
+              <tr>
+                <!--
+                  THE EMPTY ACCOUNT IS THE ONE SCREEN WITH NOTHING TO READ, and it is the first
+                  screen somebody sees. "No projects" alone answers no question: the person looking
+                  at it does not yet know what a project is. So the empty account gets one line
+                  saying what one is, and the button that makes one.
+
+                  It shows only when the account really is empty — not when a filter matched
+                  nothing, where the reader has already seen the list and needs their filter back
+                  rather than an explanation. Hence showIntro() rather than a bare length check.
+                -->
+                @if (showIntro()) {
+                  <td colspan="3">
+                    <app-empty-state icon="projects" title="No projects yet">
+                      One deployment: its nodes, domains and keys. Keys only work for their own project’s domains.
+                      <span actions [appTooltip]="canCreateProjects() ? null : NOT_PERMITTED_PROJECT">
+                        <button type="button" class="primary" [disabled]="!canCreateProjects()" (click)="create()">
+                          <app-icon name="plus" /> New project
+                        </button>
+                      </span>
+                    </app-empty-state>
+                  </td>
+                } @else {
+                  <td class="kit-empty" colspan="3">
+                    {{ loaded() ? 'No project matches “' + query.trim() + '”.' : 'Loading…' }}
+                  </td>
+                }
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      @if (paging.pages() > 1) {
+        <div class="kit-table-foot"><app-pager [paging]="paging" /></div>
+      }
+    </section>
   `,
-  styles: [
-    `
-      .intro {
-        margin-bottom: 1rem;
-      }
-      .intro p {
-        margin: 0 0 0.5rem;
-      }
-      .intro p:last-child {
-        margin-bottom: 0;
-      }
-      .clear {
-        /* A real button, so it is tabbable and announced — it just has to look like the icon it
-         * replaced rather than like a button. */
-        border: 0;
-        padding: 0;
-        background: none;
-        color: inherit;
-        cursor: pointer;
-        opacity: 0.45;
-      }
-      .clear:hover,
-      .clear:focus-visible {
-        opacity: 0.85;
-      }
-    `,
-  ],
 })
 export class ProjectListComponent implements OnInit {
   private readonly api = inject(ApiService);
-  private readonly modal = inject(NzModalService);
+  private readonly dialogs = inject(Dialogs);
+  private readonly router = inject(Router);
   readonly session = inject(SessionService);
 
-  readonly projects = signal<Project[]>([]);
+  query = '';
+  private debounce?: ReturnType<typeof setTimeout>;
+
+  /** One page of projects, limit/offset against X-Total-Count (design D5). */
+  readonly paging = new OffsetPaging<Project>((limit, offset) => {
+    // The projects that need somebody (a domain waiting, or no node) first — sorted by the service,
+    // because a sort within the page would leave page two's unfinished project behind page one.
+    const params: Record<string, string | number> = { limit, offset, sort: 'attention' };
+    if (this.query.trim()) params['q'] = this.query.trim();
+    return this.api.list<Project>('/projects', params);
+  });
 
   /**
    * Creating a project is governed by MEMBERSHIP of the account's unrestricted role rather than
@@ -183,7 +161,7 @@ export class ProjectListComponent implements OnInit {
    * an existing one, and falls back to the profile's permissions for an empty account.
    */
   readonly canCreateProjects = computed(() => {
-    const rows = this.projects();
+    const rows = this.paging.items();
     if (rows.length > 0) return may(rows[0], CAN_ADMIN_PROJECT);
     return this.session.me()?.permissions?.includes(CAN_ADMIN_PROJECT) ?? false;
   });
@@ -193,11 +171,11 @@ export class ProjectListComponent implements OnInit {
    * matched nothing: `total()` is the unfiltered count only while `query` is empty, and someone
    * who has filtered their way to zero rows has already seen what a project list looks like.
    *
-   * `loading()` is in the condition so the box does not flash on first paint, when the count is
+   * `loaded()` is in the condition so the intro does not flash on first paint, when the count is
    * still 0 because nothing has come back yet.
    */
   readonly showIntro = computed(
-    () => !this.loading() && this.total() === 0 && this.query.trim() === '',
+    () => this.loaded() && this.paging.total() === 0 && this.query.trim() === '',
   );
 
   /**
@@ -208,23 +186,23 @@ export class ProjectListComponent implements OnInit {
    */
   protected readonly NOT_PERMITTED_PROJECT =
     'Only an unrestricted member of this account can create projects.';
-  readonly total = signal(0);
-  readonly pageIndex = signal(1);
-  readonly pageSize = signal(25);
-  readonly loading = signal(false);
-  readonly error = signal<string | null>(null);
 
-  query = '';
-  private debounce?: ReturnType<typeof setTimeout>;
+  readonly error = computed(() => {
+    const err = this.paging.error();
+    return err ? apiErrorMessage(err) : null;
+  });
 
   readonly subtitle = () => {
-    const n = this.total();
+    const n = this.paging.total();
     const of = n === 1 ? '1 project' : `${n} projects`;
     return this.query ? `${of} matching “${this.query}”` : of;
   };
 
+  /** False until the first answer: only then may the empty row say "Loading…" (later loads keep the rows). */
+  readonly loaded = signal(false);
+
   ngOnInit(): void {
-    this.load();
+    void this.paging.load().then(() => this.loaded.set(true));
   }
 
   /**
@@ -236,27 +214,16 @@ export class ProjectListComponent implements OnInit {
    * the two questions somebody actually has: nodes is "how much infrastructure is this", domains
    * is "how much of my certificate estate depends on it" — the one that decides how carefully to
    * touch it. They come with the listing rather than a request per row.
-   */
-  contents(p: Project): string {
-    if (this.isEmpty(p)) return 'No nodes, no domains';
-    const nodes = p.nodeCount ?? 0;
-    const domains = p.domainCount ?? 0;
-    return `${nodes} ${nodes === 1 ? 'node' : 'nodes'} · ${domains} ${domains === 1 ? 'domain' : 'domains'}`;
-  }
-
-  /**
-   * Empty says so in words rather than as "0 · 0".
    *
-   * A freshly created project is the commonest empty state in the product and it is the one with
-   * an obvious next action, so the row is where to say it — two zeroes read as a measurement
-   * where the sentence reads as an instruction.
-   *
-   * Undefined counts are NOT empty. The single-project read omits them because it carries the
-   * nodes and domains themselves, and a row rendering that as "no nodes, no domains" would be
-   * describing the response rather than the project.
+   * Two neutral pills: counts are facts, not states, and a tone is kept for something that needs
+   * attention. Two things do (review round 3): domains waiting for their CNAME get a third, amber
+   * pill that opens the project's Domains tab, and a count of ZERO carries an amber dot — a project
+   * with no nodes or no domains is unfinished, and it must not look like the healthy rows. Undefined
+   * counts are NOT zero — the single-project read omits them because it carries the nodes and
+   * domains themselves — so a row without them shows no pills rather than two zeroes.
    */
-  isEmpty(p: Project): boolean {
-    return p.nodeCount === 0 && p.domainCount === 0;
+  plural(n: number, word: string): string {
+    return `${n} ${n === 1 ? word : word + 's'}`;
   }
 
   /**
@@ -266,58 +233,18 @@ export class ProjectListComponent implements OnInit {
    */
   onQueryChange(): void {
     clearTimeout(this.debounce);
-    this.debounce = setTimeout(() => {
-      this.pageIndex.set(1);
-      this.load();
-    }, 250);
-  }
-
-  clearQuery(): void {
-    this.query = '';
-    this.pageIndex.set(1);
-    this.load();
-  }
-
-  /** The table's own pager and page-size changer both arrive here. */
-  onQueryParams(params: NzTableQueryParams): void {
-    if (params.pageIndex === this.pageIndex() && params.pageSize === this.pageSize()) return;
-    this.pageIndex.set(params.pageIndex);
-    this.pageSize.set(params.pageSize);
-    this.load();
+    this.debounce = setTimeout(() => void this.paging.reset(), 250);
   }
 
   create(): void {
-    openNameSlugModal<Project>(this.modal, 'New project', {
+    openNameSlugModal<Project>(this.dialogs, 'New project', {
       path: '/projects',
       slugHint: 'Lower case, digits and hyphens. Appears in URLs and CLI arguments.',
-    }).afterClose.subscribe((created?: Project) => {
+    }).closed.then((created) => {
       if (!created) return;
-      // Back to page one: projects are ordered by slug, the new one can land anywhere, and
-      // leaving the operator on a page that does not contain what they just made is worse than
-      // losing their place.
-      this.pageIndex.set(1);
-      this.load();
-    });
-  }
-
-  private load(): void {
-    this.error.set(null);
-    this.loading.set(true);
-    const params: Record<string, string | number> = {
-      limit: this.pageSize(),
-      offset: (this.pageIndex() - 1) * this.pageSize(),
-    };
-    if (this.query.trim()) params['q'] = this.query.trim();
-    this.api.list<Project>('/projects', params).subscribe({
-      next: (page) => {
-        this.projects.set(page.items);
-        this.total.set(page.total);
-        this.loading.set(false);
-      },
-      error: (err) => {
-        this.loading.set(false);
-        this.error.set(apiErrorMessage(err));
-      },
+      // Straight into the new project: an empty project's next step (add a node, a domain) is on
+      // its own page, not on this list.
+      void this.router.navigate(['/projects', created.id]);
     });
   }
 }

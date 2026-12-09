@@ -20,6 +20,7 @@ for, and the handful of recipes that cover almost everything you will actually d
 - [Audit log](#audit-log)
 - [Roles](#roles)
 - [Settings](#settings)
+- [Staff console](#staff-console)
 - [Recipes](#recipes)
 
 ## Signing in, and what you can do
@@ -30,7 +31,7 @@ after signing in.
 
 Signing in lands you on the **account picker** rather than inside an account. A session begins with
 nothing selected, and choosing which account you are working in is the first thing you do; the
-switcher in the navigation bar is how you change it later.
+switcher in the top bar is how you change it later.
 
 Your permissions come from your **membership of that account**: somebody in it put you in one or
 more roles, and holding several at once is normal — they are additive, not exclusive. Groups at
@@ -39,7 +40,7 @@ to it yet, and that is the whole of the diagnosis.
 
 Roles are **rows in your account**, not fixed names in the software. The four below are seeded for
 you and confer exactly what they always did, but they can be edited and you can add others — see
-**Roles** in the navigation.
+**Settings → Roles**.
 
 | | `ADMIN` | `CONFIG_ADMIN` | `KEY_ROTATION` | `READ_ONLY` |
 | --- | --- | --- | --- | --- |
@@ -70,22 +71,30 @@ containing them. Today those are the only two; tomorrow there might be a third y
 Controls you may not use are not shown. That is a convenience, not the enforcement — every action is
 checked again on the server, so nothing is reachable by poking at the API directly.
 
+The console follows your system's light or dark setting. The avatar menu at the top right has one
+item that offers the other mode — **Light mode** with a sun icon while the console is dark, **Dark
+mode** with a moon icon while it is light. Once you click it, the choice is remembered in that
+browser and the system setting no longer decides.
+
 ## Screen map
 
 ```
 Projects
-└── Project
-    └── Load balancer              ← where you will spend most of your time
-        ├── Nodes                  addresses of its Traefik hosts
-        ├── Domains                what this load balancer answers for, checked live
-        ├── API keys               credentials, and what each one may reach
-        └── Recent interactions    every publish, and whether the CA came to look
+└── Project                        ← where you will spend most of your time
+    ├── Overview                   setup steps, nodes (its Traefik hosts), and Delete at the foot
+    ├── Domains & DNS              what this project answers for, checked live, and the records to publish
+    ├── Keys                       API keys, and what each one may reach
+    └── Activity                   recent interactions, usage, and a link to its audit log
 
-Live challenges                    what is being validated right now
-Audit log                          who changed what
-Roles                              who may do what, and to which objects
-Settings                           effective configuration, active sessions
+Audit                              who changed what
+Settings
+├── Account                        the account itself, and its credits
+├── Members                        who is in it, and invitations
+├── Roles                          who may do what, and to which objects
+└── System keys                    keys that are not tied to one project
 ```
+
+**Live challenges** (`/challenges`) is no longer in the sidebar, but the address still works.
 
 ## Projects and load balancers
 
@@ -187,56 +196,52 @@ rule alone will not produce one. See [per-load-balancer setup](load-balancer-set
 
 ## What each domain's row says
 
-Every domain in the table checks itself when you open the load balancer, with no button to
-press. Nothing is stored: the row is what a resolver answered a moment ago, and reopening the
-screen asks again.
+The **Status** column holds two things: a pill, and a line of dots after it. The difference
+between them is the difference between what the service has actually seen and what DNS says
+right now.
 
-There are two columns, and the difference between them is the difference between what DNS says
-right now and what the service has actually seen.
-
-### Challenges — will we publish for this domain at all
+### The pill — will we publish for this domain at all
 
 A domain is **offline until we have seen its delegation**. Adding it is not enough: something has
 to observe the customer's `CNAME` before we will answer a `/present` for that name. A background
 check looks for it every few minutes and never gives up, so this resolves itself once the record
 is published — usually within minutes of it propagating.
 
-| Chip | What is true | Who fixes it |
+| Pill | What is true | Who fixes it |
 | --- | --- | --- |
-| **waiting for delegation** | We have never seen the `CNAME`. Certificate requests for this domain are refused with a `409` naming the record to publish. | The customer publishes it. This is the normal state of a domain added five minutes ago, not a fault. |
-| **active** | We have seen it. Challenges for this domain are published. | Nobody. |
-| **not resolving** | We have seen it before, and the last time we looked it was gone. | The customer, when they can — their next renewal will fail until it resolves again. |
+| **waiting for delegation** (amber) | We have never seen the `CNAME`. Certificate requests for this domain are refused with a `409` naming the record to publish. | The customer publishes it. This is the normal state of a domain added five minutes ago, not a fault. |
+| **active** (green) | We have seen it. Challenges for this domain are published. | Nobody. |
+| **not resolving** (amber) | We have seen it before, and the last time we looked it was gone. | The customer, when they can — their next renewal will fail until it resolves again. |
 
 **A domain is never switched off.** Once we have seen the delegation the domain stays active, no
 matter how many later checks fail. A zone being rebuilt, a provider migration or a TTL change
 makes a delegation blip, and deactivating on that would stop renewals silently for weeks. "not
 resolving" is information, never a countdown.
 
-Underneath the chip the row says when we last looked, or — where a delegation has stopped
+Hover the pill and its tooltip says when we last looked, or — where a delegation has stopped
 resolving — when we last saw it. That is the question anybody actually asks: not how many checks
-have failed, but since when.
+have failed, but since when. An amber pill is also a button: it scrolls to that domain's `CNAME`
+in the **DNS records** table under the domains, so the record to publish is one click away.
 
-**Check now** appears on any domain a check could change: one that is still waiting, and one that
-is **not resolving**. Press it after publishing — or republishing — the record rather than waiting
-for the poller; it runs the lookup immediately and, if the delegation is there, the domain is
-active before the page finishes reloading. It cannot do harm — a check that does not find the
-record only records that we looked.
-
-It is the same lookup as the **CNAME** dot below and **Check now** beside it: either brings a
-domain online, and both re-check every domain sharing the delegation at once, because the
-delegation is one record per alias rather than one per domain.
+**Check DNS**, at the top of the **Domains & DNS** tab, looks up every domain's `CNAME` and CAA in
+the project at once. Press it after publishing — or republishing — a record rather than waiting
+for the poller; if the delegation is there, the domain is active before the page finishes
+reloading. It cannot do harm — a check that does not find the record only records that we looked.
+A check reaches every domain sharing the delegation at once, because the delegation is one record
+per alias rather than one per domain.
 
 ### The dots — what a live lookup says about the records
 
-Every domain row carries a line of dots: a filled circle per record type it actually has, the
-type named beside it, and a click that opens what that colour means and, where there is one, the
+Every domain row carries a line of dots after its status pill: a filled circle per record type it
+actually has, the type named beside it, and a click that opens what that colour means and, where there is one, the
 record to publish. A record type this domain does not have gets **no dot at all** — CAA with no
 configured issuer, TLS with the switch off — never a grey one, because a grey dot would claim we
 meant to look and did not.
 
-Each dot is a fresh answer, asked when the screen opened (TLS is the exception — it shows the
+The dots read **not checked** until you press **Check DNS**; then each is a fresh answer, and
+the colours are not kept once you leave the screen (TLS is the exception — it shows the
 latest scheduled observation, see [Certificate observation](#certificate-observation) below), and
-it can legitimately disagree with the Challenges column beside it for the few minutes between a
+it can legitimately disagree with the status pill beside it for the few minutes between a
 customer publishing a record and our next check noticing.
 
 **`CNAME`** — is the one delegation record the customer publishes actually there?
@@ -244,7 +249,7 @@ customer publishing a record and our next check noticing.
 | Dot | What is true | Who fixes it |
 | --- | --- | --- |
 | green | It resolves to this domain's alias. | Nobody. |
-| yellow | Nothing resolves at the challenge name. | The customer publishes the record. This is the normal state of a domain added five minutes ago, not a fault. |
+| amber | Nothing resolves at the challenge name. | The customer publishes the record. This is the normal state of a domain added five minutes ago, not a fault. |
 | red | Something resolves, but not the alias we need. | The customer changes a record they already have — and the commonest cause is a domain deleted and added again, which issues a *new* alias while the old delegation stays published, well-formed, and permanently invalid. |
 | grey | Could not be checked, or has not been checked yet — no verification resolver is configured, or the answer has not arrived. | Nobody; it is not a statement about their DNS. |
 
@@ -253,17 +258,19 @@ overwhelmingly somebody mid-onboarding, and every domain passes through it on th
 incorrect is a record that looks finished to whoever published it and will never work.
 
 **CAA** — who may issue for this name. This is *not* the same vocabulary, and the difference
-matters: a CAA record is optional, and its absence means anyone may issue.
+matters: a CAA record is optional hardening, marked **optional** in the DNS records table, and its
+absence means any authority — and any ACME account there, ours included — may issue.
 
 | Dot | What is true | Who fixes it |
 | --- | --- | --- |
-| green | Either a CAA set exists and names our issuer, or no CAA record is published at all — the commonest state, and entirely correct. | Nobody. |
-| red | A CAA set exists and does not name our issuer. Issuance is refused however perfect the delegation is. | The customer adds our issuer to their CAA set. |
-| grey | The lookup failed or has not run. | Us, or the resolver. |
+| green | **bound to one account**: the CAA set names the authority and pins issuance to one ACME account with `accounturi`. | Nobody. |
+| grey | **no CAA published**, or **no account limit** (the set names the authority but no account). Nothing is broken; the hardening is not done. | The customer, if they want it: publish the record, or add `accounturi` to the one they have. |
+| red | **blocks us**: a CAA set exists and does not name our issuer. Issuance is refused however perfect the delegation is. | The customer adds our issuer to their CAA set. |
+| grey | **could not check**: the lookup failed or has not run. | Us, or the resolver. |
 
-The two green states are not the same fact — "authorises us" and "no restriction" read
-differently in the dot's tooltip — but they carry the same instruction, *do nothing*, which is
-what a single colour is for.
+Only the red one stops a certificate. The record to publish carries the placeholder
+`YOUR-ACME-ACCOUNT-URL`; the **?** icon beside the CAA heading explains where to find the account
+URL — for Traefik, `jq -r '.[].Account.Registration.uri' acme.json`.
 
 Clicking a dot opens its record, with *that domain's* own challenge name and alias in it, ready
 to copy — in every state, including green, where it names the record in effect. For a blocking
@@ -283,7 +290,7 @@ balancer's own node addresses — the ones recorded on the [load balancer](#proj
 address, per address family, for every domain where the switch is on.
 
 **It is off until you turn it on, per domain.** Nothing is dialled for a domain until its own
-switch — in the domain editor, beside its delegation — is switched on; the connections this makes
+switch — behind the shield icon (**Observation settings**) on the domain's row — is switched on; the connections this makes
 are to machines the customer told us about, for a check the customer opted into. **It costs
 nothing.** Observation is not metered and is not going to be: only a published challenge is
 billed. The switch says so where you flip it, because a switch on a product that bills for other
@@ -345,7 +352,7 @@ worth reading before revoking anything.
 
 ### Creating one
 
-1. **API keys → Create key** on the load balancer page. Name it after the load balancer.
+1. **Keys → New key** on the project. Name it after the load balancer.
 2. Optionally add source-address restrictions. The load balancer's node addresses are offered as one-click
    defaults — take them unless the nodes egress from a different address than they ingress on.
 3. **The secret is shown exactly once.** The dialog will not close until you confirm
@@ -364,7 +371,7 @@ revocation.
 
 ## Recent interactions
 
-The last section on the load balancer page, after **API keys**. Where [Live
+On the project's **Activity** tab. Where [Live
 challenges](#live-challenges) shows what is answerable right now, this is the history behind it: one row per
 challenge this load balancer has published, going back as far as retention keeps the record. Each
 row carries when it was published and how long it stayed up, the domains it covered, the source
@@ -459,7 +466,7 @@ will help you do by accident.
 
 ## Inviting people
 
-An account of one cannot do much. **Settings → Invitations** is how a second person gets in, and it
+An account of one cannot do much. **Settings → Members** is how a second person gets in, and it
 asks for one thing: an email address.
 
 > **It does not ask for a role, and that is deliberate.**
@@ -548,13 +555,11 @@ to find a dead link. If that happens, re-send it: that is one click and a fresh 
 
 ## Settings
 
-`ADMIN` only. Roles and who holds them live on the [Roles](#roles) screen — they are data in this
-account, and editable there.
+Four tabs: **Account** (the account itself, and its credits), **Members** (who is in it, and invitations), **Roles**
+(see [Roles](#roles)) and **System keys**. A personal account has only the Account tab.
 
-What remains on this screen is an **effective configuration** view, with secrets redacted, showing
-the zone, the resolver and the trusted proxies the running process actually loaded. It no longer
-reports a group-to-role mapping, because there is none: nothing outside this account decides who is
-in it.
+There is no effective-configuration or sessions screen any more. Nothing outside this account
+decides who is in it, so there is no group-to-role mapping to show either.
 
 > **Revoking access is not instant**
 >
@@ -562,23 +567,49 @@ in it.
 > member takes effect the next time they switch accounts — bounded by
 > `ACME_SESSION_MAX_LIFETIME`, up to that long a still-live session keeps what it already had.
 >
-> **Active sessions** shows your OWN sessions and lets you end them, which is what you want after
-> losing a laptop. Ending somebody else's is deliberately not here: a session belongs to a person
-> rather than to an account, so no role in this account carries authority over one. If access must
-> stop immediately, remove the membership and ask them to sign out.
+> Ending somebody else's session is deliberately not here: a session belongs to a person rather
+> than to an account, so no role in this account carries authority over one. If access must stop
+> immediately, remove the membership and ask them to sign out.
+
+## Staff console
+
+For the people who run the service, not for customers. Members of the staff group — by default
+`acmealias-admins`, set with `ACME_STAFF_ADMIN_GROUPS` (see [Installation](installation.md)) — get a
+**Staff console** item in the avatar menu and in the account switcher. Everybody else does not see
+it. It opens the staff console in a new tab, on its own host, where you sign in again.
+
+It looks across every account, and it only reads; nothing can be changed there.
+
+| Screen | What it shows |
+| --- | --- |
+| **Domains** | every domain, with its account, who added it, its state as a pill (filter by clicking the pills), and **Challenges** in the chosen 7, 30 or 90 days with a sparkline of the days |
+| **Accounts** | every account: people, domains, challenges, last use |
+| **People** | everybody who has signed in: accounts, domains added, changes, last active |
+| **Staff log** | who on staff looked at what, and when |
+
+Each row leads to a drill-down: a **domain** (its publications and changes), an **account** (its
+domains, people and changes) and a **person** (their accounts, domains and changes).
+
+**Every look is recorded in the staff log**, with the staff member, the screen and what it was
+about. Reads by one staff member about one target merge into one entry while no gap between them
+is longer than five minutes, so opening an account and clicking through its tabs is one entry, not
+four. The log is for staff; customers see nothing of it in their own audit log.
+
+It never shows challenge values, API keys or IP addresses — not node addresses, and not the
+source address a challenge was published from.
 
 ## Recipes
 
 ### Onboard a new domain
 
-1. Open the load balancer → **Add domain**. Consider a wildcard if the customer has several
+1. Open the project → **Domains & DNS** → **Add domain**. Consider a wildcard if the customer has several
    hostnames — and if they want one, tick the counterpart checkbox so the apex and the wildcard
    are added in the one action. It is off by default; see **Domains** above for what the customer
    is agreeing to publish.
 2. Click the domain's **`CNAME`** dot and copy the record it prints; send it to whoever
    administers that zone. It names the exact target for this domain, so there is nothing else to
    gather first.
-3. Wait for the dot to turn green — the row checks itself each time you open the load balancer.
+3. Press **Check DNS** and wait for the dot to turn green.
    Red means they published something, at the wrong target; the dot's own dialog shows both
    values side by side.
 4. Only then point the Traefik router at the `acmesvc` resolver.
@@ -600,14 +631,14 @@ in it.
    and ticking "reaches contained objects" gives someone everything inside it and nothing outside.
    This is the answer to "that is too broad" — it no longer has to be.
 3. Ask them to sign in to the console once, so the service learns their identity-provider subject.
-4. **Roles → Members → Add**, naming that subject and the role. They have access as soon as they
+4. **Settings → Members → Add by identity-provider subject**, naming that subject and the role. They have access as soon as they
    select the account. Removing the membership takes effect the next time they switch accounts.
 
 ### Investigate a renewal that is not happening
 
 1. **Live challenges** — is anything being published at all?
 2. **Audit log**, filtered to the project — did somebody change something?
-3. The domain's dots — did the `CNAME` or CAA record change? Click **Check now** to re-check
+3. The domain's dots — did the `CNAME` or CAA record change? Click **Check DNS** to re-check
    immediately rather than waiting for the poller. A red CAA dot stops issuance no matter how
    right everything else looks.
 4. The key's **last used** — is that load balancer talking to us at all?

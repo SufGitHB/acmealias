@@ -1,12 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { NzAlertModule } from 'ng-zorro-antd/alert';
-import { NzButtonModule } from 'ng-zorro-antd/button';
-import { NzFormModule } from 'ng-zorro-antd/form';
-import { NzInputModule } from 'ng-zorro-antd/input';
-import { NZ_MODAL_DATA, NzModalRef, NzModalService } from 'ng-zorro-antd/modal';
 import { firstValueFrom } from 'rxjs';
-import { ApiService, apiErrorMessage } from '@acme/shared';
+import { ApiService, DIALOG_DATA, DialogRef, Dialogs, Field, HelpHintComponent, apiErrorMessage, roleLabel } from '@acme/shared';
 import { GrantComposerComponent } from './grant-composer.component';
 import { Grant, Role } from './roles.models';
 
@@ -32,66 +27,63 @@ interface RoleEditorData {
 @Component({
   selector: 'app-role-editor',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, NzAlertModule, NzButtonModule, NzFormModule, NzInputModule, GrantComposerComponent],
+  imports: [FormsModule, Field, HelpHintComponent, GrantComposerComponent],
   template: `
-    <form nz-form nzLayout="vertical">
-      <nz-form-item>
-        <nz-form-label nzRequired>Name</nz-form-label>
-        <nz-form-control nzExtra="Unique within this account. It appears in the audit trail as written.">
-          <input nz-input name="name" [(ngModel)]="name" placeholder="operators" />
-        </nz-form-control>
-      </nz-form-item>
-      <nz-form-item>
-        <nz-form-label>Description</nz-form-label>
-        <nz-form-control nzExtra="What this role is for, in the words the person granting it would use.">
-          <input nz-input name="description" [(ngModel)]="description" placeholder="Manage inventory in the staging project" />
-        </nz-form-control>
-      </nz-form-item>
+    <!-- Its own form, not wrapping the composer: the composer is a form too (Enter adds a grant),
+         and forms do not nest. The save button reaches this one through its form attribute. -->
+    <form id="role-editor-form" class="fields" (ngSubmit)="save()">
+      <app-field label="Name" hint="Unique in this account; shown in the audit log.">
+        <input name="name" [(ngModel)]="name" placeholder="operators" required autocomplete="off" />
+      </app-field>
+      <app-field label="Description" [optional]="true">
+        <input name="description" [(ngModel)]="description" placeholder="Manage inventory in staging" autocomplete="off" />
+      </app-field>
     </form>
 
-    <h4>Grants</h4>
-    <p class="ac-lead">
-      Each row is one permission: what it applies to, which object, and what may be done. A grant that
-      reaches contained objects covers everything beneath the one it names — a project grant reaching
-      that project's load balancers, nodes and domains.
-    </p>
-    <p class="ac-lead">
-      You can only grant what you hold yourself, and only from a single grant of your own: holding two
-      load balancers separately does not let you grant the project containing them, because tomorrow
-      that project may contain a third.
-    </p>
+    <h3>
+      Grants
+      <app-help-hint
+        heading="Grants"
+        [paragraphs]="[
+          'Each row is one permission: what it applies to, which object, and what may be done. A grant that reaches contained objects covers everything beneath the one it names: a project grant reaches that project’s load balancers, nodes and domains.',
+          'You can only grant what you hold yourself, and only from a single grant of your own: holding two load balancers separately does not let you grant the project containing them, because tomorrow that project may contain a third.'
+        ]"
+      />
+    </h3>
 
     <app-grant-composer [(grants)]="grants" [held]="data.held" />
 
     @if (error(); as e) {
-      <nz-alert nzType="error" [nzMessage]="e" class="ac-error" />
+      <p class="kit-msg bad" role="alert">{{ e }}</p>
     }
 
-    <div *nzModalFooter>
-      <button nz-button (click)="close()">Cancel</button>
-      <button nz-button nzType="primary" [nzLoading]="saving()" [disabled]="!name()" (click)="save()">
-        {{ data.role ? 'Save role' : 'Create role' }}
+    <footer class="kit-dialog-foot">
+      <button type="button" (click)="close()">Cancel</button>
+      <button type="submit" form="role-editor-form" class="primary" [disabled]="!name() || saving()">
+        {{ saving() ? 'Saving…' : data.role ? 'Save role' : 'Create role' }}
       </button>
-    </div>
+    </footer>
   `,
   styles: [
     `
-      .ac-lead {
-        opacity: 0.75;
-        margin-block-end: 0.5rem;
+      .fields {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+        gap: var(--space-4);
       }
-      .ac-error {
-        margin-block-start: 1rem;
+      h3 {
+        font-size: var(--font-size-m);
+        margin: var(--space-5) 0 var(--space-2);
       }
-      h4 {
-        margin-block-start: 1.5rem;
+      .kit-msg {
+        margin-top: var(--space-3);
       }
     `,
   ],
 })
 export class RoleEditorModalComponent {
-  protected readonly data = inject<RoleEditorData>(NZ_MODAL_DATA);
-  private readonly ref = inject(NzModalRef<RoleEditorModalComponent, boolean>);
+  protected readonly data = inject(DIALOG_DATA) as RoleEditorData;
+  private readonly ref = inject(DialogRef<boolean>);
   private readonly api = inject(ApiService);
 
   protected readonly name = signal(this.data.role?.name ?? '');
@@ -107,6 +99,7 @@ export class RoleEditorModalComponent {
   }
 
   protected async save(): Promise<void> {
+    if (!this.name() || this.saving()) return;
     this.saving.set(true);
     this.error.set(null);
     const body = { name: this.name(), description: this.description(), grants: this.grants() };
@@ -127,18 +120,13 @@ export class RoleEditorModalComponent {
   }
 }
 
-/** Opens the editor. Resolves true when a role was written. */
-export function openRoleEditor(
-  modal: NzModalService,
-  data: RoleEditorData,
-): NzModalRef<RoleEditorModalComponent, boolean | undefined> {
-  return modal.create<RoleEditorModalComponent, RoleEditorData>({
-    nzTitle: data.role ? `Edit ${data.role.name}` : 'New role',
-    nzContent: RoleEditorModalComponent,
-    nzData: data,
+/** Opens the editor. `closed` resolves true when a role was written. */
+export function openRoleEditor(dialogs: Dialogs, data: RoleEditorData): DialogRef<boolean> {
+  return dialogs.open<RoleEditorModalComponent, RoleEditorData, boolean>(RoleEditorModalComponent, {
+    title: data.role ? `Edit ${roleLabel(data.role.name)}` : 'New role',
+    data,
     // Wide, because a grant is five fields across and reading a list of them
     // wrapped over two lines each is how a permission gets misread.
-    nzWidth: '56rem',
-    nzMaskClosable: false,
-  }) as NzModalRef<RoleEditorModalComponent, boolean | undefined>;
+    width: '56rem',
+  });
 }

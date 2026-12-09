@@ -137,7 +137,7 @@ func checkProjectQuota(ctx context.Context, db *gorm.DB, sc store.Scope, lim Lim
 
 // ListProjects returns the account's projects, each with what is in it.
 func ListProjects(ctx context.Context, db *gorm.DB, sc store.Scope, subj authz.Subject) ([]store.ProjectListing, error) {
-	ps, _, err := ListProjectsPage(ctx, db, sc, subj, "", 1000, 0)
+	ps, _, err := ListProjectsPage(ctx, db, sc, subj, "", store.ProjectsBySlug, 1000, 0)
 	return ps, err
 }
 
@@ -158,8 +158,8 @@ func ListProjects(ctx context.Context, db *gorm.DB, sc store.Scope, subj authz.S
 // The count runs the same predicate as the page. A total counting rows the
 // caller cannot see would leak the existence of invisible objects through a
 // number, undoing what returning none of them was protecting.
-func ListProjectsPage(ctx context.Context, db *gorm.DB, sc store.Scope, subj authz.Subject, query string, limit, offset int) ([]store.ProjectListing, int64, error) {
-	return store.ListProjectsACL(ctx, db, sc, acl(subj, authz.ActionViewInventory, authz.TypeProject), query, limit, offset)
+func ListProjectsPage(ctx context.Context, db *gorm.DB, sc store.Scope, subj authz.Subject, query string, order store.ProjectOrder, limit, offset int) ([]store.ProjectListing, int64, error) {
+	return store.ListProjectsACL(ctx, db, sc, acl(subj, authz.ActionViewInventory, authz.TypeProject), query, order, limit, offset)
 }
 
 // DeleteProject refuses a project that still holds domains or aliases. Nodes

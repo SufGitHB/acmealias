@@ -89,3 +89,42 @@ export const ACTIONS = [
   { value: 'challenge.publish', label: 'Publish challenge values' },
   { value: 'challenge.withdraw', label: 'Withdraw challenge values' },
 ];
+
+/** One column of the role matrix: an area of the product, and the levels a grant can give in it. */
+export interface GrantArea {
+  label: string;
+  levels: { action: string; label: string; tone: '' | 'info' | 'warn'; title: string }[];
+}
+
+/**
+ * The grant actions (backend/internal/authz/permissions.go, plus the two challenge actions) grouped
+ * by what they are about, so a role reads as a row of a matrix — Inventory: view, edit; Keys: edit,
+ * secret — rather than as a heap of codes. `inventory.view` also opens the audit log (the service
+ * authorizes both with it), which its tooltip says rather than a column of its own that would only
+ * ever repeat Inventory's.
+ */
+export const GRANT_AREAS: GrantArea[] = [
+  { label: 'Projects', levels: [{ action: 'project.admin', label: 'admin', tone: 'warn', title: 'Create and delete projects' }] },
+  {
+    label: 'Inventory',
+    levels: [
+      { action: 'inventory.view', label: 'view', tone: '', title: 'View projects, nodes, domains and the audit log' },
+      { action: 'inventory.write', label: 'edit', tone: 'info', title: 'Create, change and delete nodes and domains' },
+    ],
+  },
+  { label: 'DNS checks', levels: [{ action: 'dns.plan', label: 'run', tone: 'info', title: 'Run DNS verification and read its results' }] },
+  {
+    label: 'Keys',
+    levels: [
+      { action: 'key.write', label: 'edit', tone: 'info', title: 'Create, rotate and revoke API keys' },
+      { action: 'key.secret.view', label: 'secret', tone: 'warn', title: 'See a key secret once, at creation' },
+    ],
+  },
+  {
+    label: 'Challenges',
+    levels: [
+      { action: 'challenge.publish', label: 'publish', tone: 'info', title: 'Publish challenge values' },
+      { action: 'challenge.withdraw', label: 'withdraw', tone: 'info', title: 'Withdraw challenge values' },
+    ],
+  },
+];

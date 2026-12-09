@@ -1,9 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { Router } from '@angular/router';
-import { NzButtonModule } from 'ng-zorro-antd/button';
-import { NzIconModule } from 'ng-zorro-antd/icon';
-import { NzModalService } from 'ng-zorro-antd/modal';
-import { Account } from '@acme/shared';
+import { Account, Dialogs, Icon } from '@acme/shared';
 import { AccountsService } from './accounts.service';
 import { openCheckout } from './checkout.modal';
 
@@ -29,61 +26,57 @@ import { openCheckout } from './checkout.modal';
 @Component({
   selector: 'app-suspended',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [NzButtonModule, NzIconModule],
+  imports: [Icon],
   template: `
     @if (account(); as a) {
-      <div class="susp">
-        <h1>{{ a.name }} is suspended</h1>
-        <p class="reason">{{ a.suspendedReason || 'This account is not usable.' }}</p>
+      <section class="kit-card susp">
+        <span class="kit-pill warn">Suspended</span>
+        <h1>{{ a.name }}</h1>
+        <p class="kit-hint">{{ a.suspendedReason || 'This account is not usable.' }}</p>
 
-        <p class="balance">
-          Balance <strong>{{ a.credits }}</strong> EUR
-        </p>
+        <p class="balance">{{ a.credits }} <span class="kit-hint">EUR</span></p>
 
         @if (a.owner) {
-          <button nz-button nzType="primary" nzSize="large" (click)="addCredit(a)">
-            <span nz-icon nzType="wallet"></span>
-            Add credit
-          </button>
-          <p class="ac-hint">
-            Credit takes effect immediately. Nothing in the account was deleted; it starts working
-            again as soon as the balance is above zero.
-          </p>
+          <button type="button" class="primary" (click)="addCredit(a)"><app-icon name="wallet" />Add credit</button>
+          <p class="kit-hint">Nothing was deleted. It works again once the balance is above zero.</p>
         } @else {
-          <p class="ac-hint">
-            This is not about your permissions. The account's owner can restore it by adding
-            credit, and nobody else can — including an administrator of this account.
-          </p>
+          <!-- Not "you do not have permission" (task 6.7): the account is what is broken. -->
+          <p class="kit-hint">Only the account's owner can restore it, by adding credit.</p>
         }
-      </div>
+      </section>
     }
   `,
   styles: [
     `
       .susp {
-        max-width: 34rem;
-        margin: 4rem auto;
+        max-width: 30rem;
+        margin: var(--space-7) auto;
         text-align: center;
       }
-      .reason {
-        opacity: 0.8;
+      h1 {
+        margin: var(--space-3) 0 var(--space-1);
       }
       .balance {
-        font-size: 1.25rem;
-        margin-block: 2rem;
+        margin: var(--space-5) 0;
+        font-size: 2rem;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+      .kit-hint:last-child {
+        margin-top: var(--space-3);
       }
     `,
   ],
 })
 export class SuspendedComponent {
   private readonly accounts = inject(AccountsService);
-  private readonly modal = inject(NzModalService);
+  private readonly dialogs = inject(Dialogs);
   private readonly router = inject(Router);
 
   protected readonly account = computed(() => this.accounts.current());
 
   protected addCredit(account: Account): void {
-    openCheckout(this.modal, { mode: 'credit', account }).afterClose.subscribe((after?: Account) => {
+    void openCheckout(this.dialogs, { mode: 'credit', account }).closed.then((after) => {
       // Usable again without a new session (task 4.6): the list has been reloaded by the time
       // this fires, so the shell's navigation is already back and this screen has nothing left
       // to say.

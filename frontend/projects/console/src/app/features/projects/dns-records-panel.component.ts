@@ -1,14 +1,14 @@
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
-import { NzAlertModule } from 'ng-zorro-antd/alert';
-import { NzButtonModule } from 'ng-zorro-antd/button';
-import { NzIconModule } from 'ng-zorro-antd/icon';
-import { NzTableModule } from 'ng-zorro-antd/table';
-import { NzToolTipModule } from 'ng-zorro-antd/tooltip';
-import { CAAStatus, DelegationStatus, Domain, DomainCheck, HelpHintComponent, InfoBoxComponent } from '@acme/shared';
-import { StatusChip, caaChip, delegationChip, dotTitle } from './domain-status';
+import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, input, viewChild } from '@angular/core';
+import { CAAStatus, DelegationStatus, Domain, DomainCheck, HelpHintComponent, Tooltip } from '@acme/shared';
+import { CopyButton } from '@acme/shared';
+import { toneOf } from '@acme/shared';
+import { StatusChip, activationChip, caaChip, delegationChip, dotTitle } from './domain-status';
 
-/** Which of the two tables a check is about. It is the `records` parameter the route takes. */
-export type RecordKind = 'delegation' | 'caa';
+/** A request to bring one record row into view and mark it: a new object per press, so pressing the
+ *  same domain twice scrolls twice. */
+export interface RecordFocus {
+  name: string;
+}
 
 /**
  * One row of a record table: the name, what belongs there, and — once somebody has asked — what is
@@ -23,11 +23,16 @@ export type RecordKind = 'delegation' | 'caa';
  */
 interface RecordRow {
   name: string;
+  /** What goes in a provider's "target" / "value" box: the rdata alone, one per record. */
+  values: string[];
+  /** The same records as whole zone-file lines, for a zone file or an API that takes one. */
   expected: string[];
   found: string;
   chip: StatusChip | null;
   /** The domains this one record is for, so a table of two rows explains eight domains. */
   covers: string[];
+  /** A covered domain is waiting or not resolving by its stored state: urgent before any check. */
+  pending?: boolean;
 }
 
 /**
@@ -62,396 +67,286 @@ interface RecordRow {
 @Component({
   selector: 'app-dns-records-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [HelpHintComponent, NzAlertModule, NzButtonModule, NzIconModule, NzTableModule, NzToolTipModule, InfoBoxComponent],
+  imports: [HelpHintComponent, Tooltip, CopyButton],
   template: `
-    <div class="panel-head">
-      <h2>DNS records</h2>
-      <app-help-hint
-        heading="DNS records"
-        [paragraphs]="[
-          'What each name needs to have published, and — once you ask — what a lookup finds there. The records are known without asking anybody; the Found column costs a query per name, so it waits until you press the button on that table.',
-          'A button per table, because they are separate questions asked at separate moments: the delegation is what you publish first and check once, and the CAA record is a decision about who may issue that most people come back to later. Each button asks only about its own table — checking CAA sends no CNAME queries.',
-          'Nothing here is stored. Every value in the Found column was read live, and these checks record nothing against your domains.'
-        ]"
-      />
-    </div>
+    <section class="kit-card flush">
+      <header class="kit-section-head">
+        <div>
+          <h2>
+            DNS records
+            <app-help-hint
+              heading="DNS records"
+              [paragraphs]="[
+                'What each name needs published and, once you press Check DNS, what a lookup finds there.',
+                'Most providers ask for the name and the target in separate boxes: copy each on its own. A zone file takes whole lines.'
+              ]"
+            />
+          </h2>
+        </div>
+      </header>
 
-    @if (!rowCount()) {
-      <p class="lede">Add a domain and the records it needs will be listed here.</p>
-    }
-
-    @if (delegations().length) {
-      <div class="section-head">
-        <h3>Delegation</h3>
-        <app-help-hint
-          heading="Delegation"
-          [paragraphs]="[
-            'One CNAME per challenge name, published in your own DNS, pointing at the alias we issued. Publish it once; it never changes again, renewals included.',
-            'A wildcard and its base name validate at the same challenge name, because the *. label is stripped before the name is formed — so one row here can be the record for two domains, and the names it covers are listed under it.',
-            'The trailing dot on the target is part of the record. Without it a provider that appends your zone turns the alias into something under your own name, which is the commonest way this gets published wrong.'
-          ]"
-        />
-        <button
-          class="check"
-          nz-button
-          nzSize="small"
-          [nzLoading]="checkingDelegation()"
-          nz-tooltip
-          nzTooltipTitle="Look up each challenge name now and show what resolves there. Stores nothing."
-          (click)="check.emit('delegation')"
-        >
-          <span nz-icon nzType="reload"></span>
-          {{ delegationChecked() ? 'Check again' : 'Check DNS' }}
-        </button>
-      </div>
-      <table class="records">
-        <thead>
-          <tr>
-            <th class="col-name">Name</th>
-            <th class="col-record">Record needed</th>
-            <th class="col-found">Found</th>
-          </tr>
-        </thead>
-        <tbody>
-          @for (r of delegations(); track r.name) {
-            <tr>
-              <td class="col-name">
-                <code>{{ r.name }}</code>
-                <div class="covers">{{ r.covers.join(', ') }}</div>
-              </td>
-              <td><code class="rdata">{{ r.expected[0] }}</code></td>
-              <td class="col-found">
-                @if (r.chip; as chip) {
-                  <span class="verdict">
-                    <span
-                      class="dot"
-                      [class]="'dot-' + chip.colour"
-                      nz-tooltip
-                      [nzTooltipTitle]="dotTitle(chip)"
-                    ></span>
-                    @if (r.found) {
-                      <code class="rdata">{{ r.found }}</code>
-                    } @else {
-                      <span class="nothing">{{ chip.label }}</span>
-                    }
-                  </span>
-                } @else {
-                  <span class="unasked">not checked yet</span>
-                }
-              </td>
-            </tr>
-          }
-        </tbody>
-      </table>
-    }
-
-    @if (caa().length) {
-      <!--
-        The paragraph that used to sit here is now behind the question mark, and what it says is
-        the reason this panel needed one rather than a shorter sentence: publishing the delegation
-        above lets this service complete a DNS-01 challenge for the name and its wildcard, and
-        accounturi is the one record that takes that back. That is not a thing to leave unsaid, and
-        it is also not four lines of prose to put between somebody and a table they came here to
-        read. It stays one click away here, it is step 4 of the setup on the marketing site, and
-        the dot on every row carries the short form in its tooltip.
-      -->
-      <div class="section-head">
-        <h3>CAA</h3>
-        <app-help-hint
-          heading="CAA"
-          [paragraphs]="[
-            'One record set per registrable name, covering every host beneath it. It says which certificate authority may issue for these names — and, with the accounturi parameter, which ACME account at that authority.',
-            'Publishing the delegation above lets us answer the one question a certificate authority asks about that name, which is the service. It also means whoever operates this service could ask an authority for a certificate for it. Every hosted DNS-01 responder holds that over the names delegated to it.',
-            'accounturi is what bounds it: it pins issuance to a single ACME account, and an order from any other account is refused by the authority itself, whatever we do. Your account URL is not visible to us, so the record below carries a placeholder — the box under the table says where to read your own.',
-            'Both tags, because a present issuewild governs wildcard issuance instead of issue: authorising only the first leaves wildcards blocked.'
-          ]"
-        />
-        <button
-          class="check"
-          nz-button
-          nzSize="small"
-          [nzLoading]="checkingCaa()"
-          nz-tooltip
-          nzTooltipTitle="Look up the CAA set at each registrable name now. Stores nothing."
-          (click)="check.emit('caa')"
-        >
-          <span nz-icon nzType="reload"></span>
-          {{ caaChecked() ? 'Check again' : 'Check DNS' }}
-        </button>
-      </div>
-      <table class="records">
-        <thead>
-          <tr>
-            <th class="col-name">Name</th>
-            <th class="col-record">Record needed</th>
-            <th class="col-found">Found</th>
-          </tr>
-        </thead>
-        <tbody>
-          @for (r of caa(); track r.name) {
-            <tr>
-              <td class="col-name">
-                <code>{{ r.name }}</code>
-                <div class="covers">{{ r.covers.join(', ') }}</div>
-              </td>
-              <td>
-                @for (line of r.expected; track line) {
-                  <code class="rdata block">{{ line }}</code>
-                }
-              </td>
-              <td class="col-found">
-                @if (r.chip; as chip) {
-                  <span class="verdict">
-                    <span
-                      class="dot"
-                      [class]="'dot-' + chip.colour"
-                      nz-tooltip
-                      [nzTooltipTitle]="dotTitle(chip)"
-                    ></span>
-                    @if (r.found) {
-                      <code class="rdata">{{ r.found }}</code>
-                    } @else {
-                      <span class="nothing">{{ chip.label }}</span>
-                    }
-                  </span>
-                } @else {
-                  <span class="unasked">not checked yet</span>
-                }
-              </td>
-            </tr>
-          }
-        </tbody>
-      </table>
+      @if (!rowCount()) {
+        <p class="kit-empty">Add a domain to see the records it needs.</p>
+      }
 
       <!--
-        BELOW BOTH TABLES, not repeated inside the CAA one. It answers the question the CAA row
-        raises — "where do I get an account URL" — and that is one answer for the whole project,
-        not a fact about any single row.
-
-        Traefik gets the worked example, and is named as such. It is the client this service is
-        most often paired with, its account URI is the hardest of the lot to find (it is inside a
-        JSON file most people only ever chmod 600), and one command a reader can run beats a list
-        of five clients with a shrug beside each. The others get a pointer, because for them it is
-        a line in their own documentation.
+        THREE COLUMNS, EACH ONE THING TO COPY OR READ (review round 2). The record used to be one
+        zone-file line in a code box, which is what a zone file wants and not what a provider's form
+        wants: those ask for the name and the target in two boxes. So the name and the value are
+        columns of their own, each with its own copy button, and the whole line is one secondary copy
+        per table. Names wrap at dots only (see segments()) and are never clipped: a challenge name
+        cut short is one somebody copies wrong. Found is the pill alone; what was found is in its
+        tooltip, so a check changes a colour and never a row height.
       -->
-      <app-info-box
-        class="accounturi"
-        key="acme-account-url"
-        heading="Finding your ACME account URL"
-        [body]="accountUri"
-      />
-      <ng-template #accountUri>
+      @for (t of tables(); track t.kind) {
+        <div class="kit-toolbar">
+          <h3>
+            {{ t.title }}
+            @if (t.kind === 'delegation') {
+              <app-help-hint
+                heading="Delegation"
+                [paragraphs]="[
+                  'One CNAME per challenge name, in your own DNS, pointing at our alias. Publish it once; renewals need nothing more.',
+                  'A wildcard and its base share one challenge name, so one row can cover both.',
+                  'Keep the trailing dot on the target: without it many providers append your zone.'
+                ]"
+              />
+            } @else {
+              <app-help-hint
+                #caaHelp
+                heading="CAA"
+                [paragraphs]="[
+                  'Optional hardening: which certificate authority may issue for these names, and with accounturi, which ACME account there.',
+                  'Both tags: a present issuewild governs wildcards instead of issue.'
+                ]"
+              >
+                <p class="title">Your ACME account URL</p>
+              <!-- It names us as the party the record defends against: the delegation is exactly what
+                   would make such issuance possible, and saying so plainly is the point. -->
+              <p>With your account URL in the record, nobody else — us included — can get a certificate for these names.</p>
+              <p>With Traefik, read it from <code>acme.json</code> and put it where the record says <code>YOUR-ACME-ACCOUNT-URL</code>:</p>
+              <div class="kit-code cmd"><span>jq -r '.[].Account.Registration.uri' acme.json</span><app-copy-button value="jq -r '.[].Account.Registration.uri' acme.json" label="Copy command" /></div>
+              <p>lego: <code>accounts/&hellip;/account.json</code> · certbot: <code>/etc/letsencrypt/accounts/</code> · cert-manager: the Issuer's <code>status.acme.uri</code>.</p>
+                          </app-help-hint>
+              <span class="kit-pill optional">optional</span>
+            }
+          </h3>
+          <span class="end zone kit-hint">
+            Zone file
+            <app-copy-button [value]="zoneFile(t.rows)" [label]="'Copy ' + t.title + ' as zone file lines'" />
+          </span>
+        </div>
+        <div class="kit-table-scroll">
+          <!-- The same colgroup on both tables, so Delegation and CAA line up under each other, and
+               fixed widths so a check that fills the Found column moves nothing. -->
+          <table class="kit-table kit-table-stack records" [class.delegation]="t.kind === 'delegation'" [class.caa]="t.kind === 'caa'">
+            <colgroup><col style="width: 42%" /><col /><col style="width: 10.5rem" /></colgroup>
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">{{ t.valueHead }}</th>
+                <th scope="col">Found</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (r of t.rows; track r.name) {
+                <tr [attr.data-record]="r.name" [class.flash]="focused() === r.name" tabindex="-1">
+                  <td class="name">
+                    <div class="copyable">
+                      <span class="kit-mono wrap">@for (s of segments(r.name); track $index) {@if (s.trim()) {<span class="seg">{{ s }}</span><wbr />} @else {{{ s }}}}</span>
+                      <app-copy-button [value]="r.name" [label]="'Copy name ' + r.name" />
+                    </div>
+                    <div class="kit-hint kit-clip covers" [appTooltip]="'For ' + r.covers.join(', ')">{{ r.covers.join(', ') }}</div>
+                  </td>
+                  <td [attr.data-label]="t.valueHead">
+                    <div class="values">
+                      <!-- A placeholder in the value (accounturi=YOUR-ACME-ACCOUNT-URL) is marked where it
+                           sits, and one "replace" pill under the values opens how to find the real one
+                           (one per row, and under rather than beside so the value keeps its width): a value copied as printed would be published wrong. -->
+                      @for (v of r.values; track v) {
+                        <div class="copyable">
+                          <span class="kit-mono wrap">@for (s of pieces(v); track $index) {@if (s.parts) {<span class="seg">@for (x of s.parts; track $index) {@if (x.ph) {<mark class="ph">{{ x.t }}</mark>} @else {{{ x.t }}}}</span><wbr />} @else {{{ s.t }}}}</span>
+                          <app-copy-button [value]="v" [label]="'Copy ' + t.valueHead.toLowerCase() + ' for ' + r.name" />
+                        </div>
+                      }
+                      @if (hasPlaceholder(r)) {
+                        <button type="button" class="kit-pill warn replace" appTooltip="Put your ACME account URL where it is marked" (click)="openCaaHelp($event)">replace</button>
+                      }
+                    </div>
+                  </td>
+                  <td data-label="Found">
+                    <div>
+                      @if (r.chip; as chip) {
+                        <span class="kit-pill" [class]="tone(chip)" [appTooltip]="foundTitle(r, chip)" tabindex="0">{{ chip.label }}</span>
+                      } @else {
+                        <!-- Before anybody has pressed the button: a neutral pill of the same shape as
+                             the verdict that replaces it, so the check changes a colour, not a layout. -->
+                        <span class="kit-pill">not checked</span>
+                      }
+                    </div>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+
+      @if (caa().length) {
         <!--
-          THE FIRST PARAGRAPH SAYS WHAT THE RECORD IS FOR, and it names us as the party it defends
-          against. "Prevents unauthorised issuance" would be the same sentence with the subject
-          removed, and the subject is the point: the delegation this service asked the customer to
-          publish is precisely what would make such issuance possible, so we are the party with the
-          means. A customer who completes this record is protected from us, and saying so plainly is
-          worth more than the discomfort of writing it down.
+          Under the CAA table and CLOSED: "where do I get an account URL" is one answer for the whole
+          project, needed once, by the few who publish CAA at all. Traefik gets the worked example —
+          its account URI is the hardest to find (inside a JSON file most people only ever chmod 600);
+          the others get a pointer.
         -->
-        <p>
-          A complete record here is what stops <strong>us</strong> from obtaining certificates for
-          your names. Holding your delegation, we can answer the challenge for any name pointed at
-          our zone — and for its wildcard, which shares that name — so we could order a certificate
-          for it in your name without asking you. Pinning issuance to your own ACME account is what
-          makes that impossible: the authority refuses an order from any other account, ours
-          included, and nothing we do changes that refusal.
-        </p>
-        <p>
-          Your certificate authority mints one account URL when your ACME client first registers,
-          and it does not change afterwards. With Traefik it is in the <code>acme.json</code> your
-          certificate resolver writes:
-        </p>
-        <pre class="cmd">jq -r '.[].Account.Registration.uri' acme.json</pre>
-        <p>
-          That prints one line per resolver, like
-          <code>https://acme-v02.api.letsencrypt.org/acme/acct/3680831095</code>. Put it where the
-          record above reads <code>YOUR-ACME-ACCOUNT-URL</code> and leave the rest of the line as it
-          is. Other clients keep the same value elsewhere — lego in
-          <code>accounts/&hellip;/account.json</code>, certbot under
-          <code>/etc/letsencrypt/accounts/</code>, cert-manager in the Issuer's status as
-          <code>acme.uri</code>.
-        </p>
-      </ng-template>
+      }
+    </section>
+  `,
+  styles: `
+    /* The table's min width as a class, not an inline style: an inline --table-min would beat the
+       kit's narrow-screen reset (kit-table-stack sets it to 0), and the stacked rows would stay wide.
+       (A bare class, so the kit's table.kit-table.kit-table-stack outranks it.) Stacked cells hold one child, which may shrink below its content (min-width: 0) so it wraps. */
+    .records { --table-min: 36rem; }
+    table.records td > div { min-width: 0; }
+    h2, h3 { display: flex; align-items: center; margin: 0; }
+    h3 { font-size: var(--font-size-m); font-weight: 600; }
+    .kit-empty { margin: 0; padding: var(--space-4); }
+    .kit-table-scroll + .kit-toolbar { border-top: 1px solid var(--color-border); }
+    .zone { display: inline-flex; align-items: center; gap: var(--space-1); }
+    .records td { vertical-align: top; }
+    /* A value and its copy button on one line; the value wraps, the button stays at the end. */
+    .copyable { display: flex; align-items: flex-start; gap: var(--space-2); }
+    .copyable app-copy-button { margin-top: -0.3rem; }
+    .values { display: flex; flex-direction: column; gap: var(--space-1); }
+    /* Names and values wrap ONLY where segments() put a <wbr> (after a dot) or at a space — never
+       inside a label or at a hyphen, because a name broken mid-word is a name copied wrong. */
+    .wrap { flex: 1; min-width: 0; overflow-wrap: normal; word-break: normal; padding-top: 0.15rem; }
+    /* A piece is kept whole (inline-block) unless it alone is wider than the cell — then, and only
+       then, it breaks inside (accounturi=YOUR-ACME-ACCOUNT-URL on a phone). */
+    .seg { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
+    .covers { margin-top: var(--space-1); }
+    /* The row a "waiting" domain pointed at: a tint that fades, no change of size. */
+    .records tr.flash > td { background: var(--tone-warn-bg); }
+    .records tr > td { transition: background-color 600ms ease; }
+    /* The focused row (sent here by a waiting pill): an inset ring that outlasts the tint and takes no space. */
+    .records tr:focus { outline: 2px solid color-mix(in srgb, var(--color-primary) 45%, transparent); outline-offset: -2px; }
+    /* The placeholder token: the warn tint on the value itself, so it is seen before it is copied. */
+    mark.ph { color: var(--tone-warn); background: var(--tone-warn-bg); border-radius: 3px; padding: 0 0.15em; }
+    .values > .replace { align-self: flex-start; }
+    .kit-help-pop .kit-code { margin: 0 0 var(--space-2); max-width: 100%; }
+    h3 .optional { margin-left: var(--space-2); vertical-align: middle; font-weight: 500; }
+    .cmd > span { white-space: nowrap; overflow-x: auto; min-width: 0; }
+    /* Stacked on a phone the value column is narrow. A target wraps as a name does — whole pieces,
+       broken after a dot only where the line ends, and inside a piece only when that piece alone is
+       wider than the cell — rather than clipping: a record half on screen is one copied by eye wrong
+       (review round 5). A CAA value runs on as text, breaking where the line ends. The labels take
+       less room either way. */
+    @media (max-width: 37.5rem) {
+      table.kit-table.kit-table-stack.records > tbody > tr > td[data-label] { grid-template-columns: 4.5rem minmax(0, 1fr); }
+      .caa .values .seg { display: inline; }
+      .caa .values .wrap { overflow-wrap: anywhere; }
     }
   `,
-  styles: [
-    `
-      .panel-head {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        margin-bottom: 0.75rem;
-      }
-      /* The button goes right; the help icon does NOT — it belongs beside the heading it explains.
-         The other panel heads on this page put the auto margin on the second child, and copying
-         that rule here put the margin on the HELP ICON, parking a question mark at the far right of
-         the row with nothing next to the words it was about. This head has three children where
-         theirs have two, so the rule names the button. */
-      .panel-head .check,
-      .section-head .check {
-        margin-inline-start: auto;
-      }
-      h2 {
-        margin: 0;
-        font-size: 1.125rem;
-        font-weight: 500;
-      }
-      /* The same font as the panel heading above it. These are the headings a reader actually
-         navigates by — "the CNAME table" and "the CAA table" — and shrinking them to signal a level
-         of nesting nobody is counting only made them harder to find. */
-      h3 {
-        margin: 0;
-        font-size: 1.125rem;
-        font-weight: 500;
-      }
-      /* Heading and question mark on one line, the same pairing the panel head uses. The
-         explanation lives behind the icon: it runs to four paragraphs on CAA, and four paragraphs
-         between a heading and the table they introduce is a wall somebody scrolls past to reach
-         the thing they came for. */
-      .section-head {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        margin: 1.5rem 0 0.5rem;
-      }
-      .section-head:first-of-type {
-        margin-top: 0;
-      }
-      /* The empty state, and the only prose left in the body of this panel. */
-      .lede {
-        margin: 0;
-        color: var(--ac-muted);
-      }
-      /* A plain table rather than nz-table: there is no paging, no sorting and no row selection
-         here, and the wrapper's own scroll container fights the wrapping the rdata column needs. */
-      .records {
-        width: 100%;
-        border-collapse: collapse;
-      }
-      .records th,
-      .records td {
-        text-align: left;
-        vertical-align: top;
-        padding: 0.5rem 0.75rem 0.5rem 0;
-        border-bottom: 1px solid var(--ac-line, #f0f0f0);
-      }
-      .records th {
-        font-weight: 500;
-        color: var(--ac-muted);
-        font-size: 0.8125rem;
-      }
-      /* TWELFTHS, like the two tables above: 3 / 6 / 3 here against the Domains table's
-         2 / 3 / 2 / 2 / 2 / 1, which puts a column boundary at the same place on both at 9. The
-         boundary at 3 is this table's own — the Name column has to hold a challenge name, which is
-         longer than anything in the first column up there.
-
-         Percentages and not rem, for the reason the tables above give: these are the full width of
-         the page and rem stops tracking it the moment the window changes. */
-      .col-name {
-        width: 25%;
-      }
-      .col-record {
-        width: 50%;
-      }
-      .col-found {
-        width: 25%;
-      }
-      /* The rdata is the point of the table, so it gets the room and it WRAPS rather than
-         scrolling: a CAA line with an account URL in it is longer than any column anybody has, and
-         a value clipped at the edge is a value somebody pastes half of. */
-      .rdata {
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
-      }
-      .block {
-        display: block;
-      }
-      /* Which domains a row is the record for. A CAA row covers every host under one registrable
-         name, and without this a customer with eight domains sees one row and wonders which. */
-      .covers {
-        margin-top: 0.25rem;
-        font-size: 0.75rem;
-        color: var(--ac-muted);
-      }
-      .verdict {
-        display: flex;
-        align-items: baseline;
-        gap: 0.5rem;
-      }
-      /* The same four colours the domain rows use, with the same literal fallbacks: a deployment
-         that has not defined the tokens would otherwise render invisible dots. */
-      .dot {
-        flex: none;
-        width: 0.625rem;
-        height: 0.625rem;
-        border-radius: 50%;
-        display: inline-block;
-        transform: translateY(-0.0625rem);
-      }
-      .dot-green {
-        background: var(--ac-ok, #52c41a);
-      }
-      .dot-orange {
-        background: var(--ac-warn, #fa8c16);
-      }
-      .dot-red {
-        background: var(--ac-error, #f5222d);
-      }
-      .dot-default {
-        background: var(--ac-line, #d9d9d9);
-      }
-      /* What stands in for rdata when there is none: the chip's own word, in the body colour
-         rather than the code colour, so "nothing published" never reads as a published value. */
-      .nothing {
-        color: var(--ac-muted);
-      }
-      /* Before anybody has pressed the button. Deliberately not a grey dot — a dot is a verdict,
-         and there is no verdict here yet. */
-      .unasked {
-        color: var(--ac-muted);
-        font-style: italic;
-      }
-      .accounturi {
-        display: block;
-        margin-top: 1rem;
-      }
-      .cmd {
-        margin: 0.5rem 0;
-        padding: 0.5rem 0.75rem;
-        border-radius: 4px;
-        background: var(--ac-code-bg, rgba(0, 0, 0, 0.04));
-        overflow-x: auto;
-      }
-    `,
-  ],
 })
 export class DnsRecordsPanelComponent {
-  /** The project's domains. Everything in the "Record needed" column comes from here. */
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+
+  /** The CAA help, which also says how to find the ACME account URL; the "replace" pill opens it. */
+  private readonly caaHelp = viewChild<HelpHintComponent>('caaHelp');
+  protected openCaaHelp(e: Event): void {
+    // Next to the pill that was pressed, not up by the table's "?".
+    this.caaHelp()?.show(e.currentTarget as HTMLElement);
+  }
+
+  /** The project's domains. Everything in the Name and Value columns comes from here. */
   readonly domains = input<Domain[]>([]);
-  /**
-   * The last answers, merged: a delegation-only check leaves the CAA answers alone and vice versa,
-   * which is what makes two buttons possible without one wiping the other's column.
-   */
+  /** The last check's answers, per domain; null until somebody has pressed Check DNS. */
   readonly checks = input<DomainCheck[] | null>(null);
-  /** Which check is in flight, if any. The two buttons spin independently because they are two
-   *  requests, and a spinner on both would claim work that is not happening. */
-  readonly checking = input<RecordKind | null>(null);
-  /** Pressed, naming which table asked. The parent owns the request: the domain rows above read
-   *  the delegation half of the same answer. */
-  readonly check = output<RecordKind>();
+  /** The row to scroll to and mark — set by a "waiting for delegation" pill on the domain table. */
+  readonly focus = input<RecordFocus | null>(null);
 
-  protected readonly dotTitle = dotTitle;
+  /** The token the service puts where the customer's ACME account URL belongs (inventory.AccountURIPlaceholder). */
+  protected readonly PLACEHOLDER = 'YOUR-ACME-ACCOUNT-URL';
+  protected hasPlaceholder(r: RecordRow): boolean {
+    return r.values.some((v) => v.includes(this.PLACEHOLDER));
+  }
 
-  readonly checkingDelegation = computed(() => this.checking() === 'delegation');
-  readonly checkingCaa = computed(() => this.checking() === 'caa');
+  /**
+   * A value cut like segments(), each piece further split around the placeholder so the template can
+   * mark it. The placeholder has no dot or space, so it never straddles two pieces and the value still
+   * wraps only where it did (never between `accounturi=` and the token).
+   */
+  protected pieces(text: string): { t: string; parts?: { t: string; ph: boolean }[] }[] {
+    return this.segments(text).map((t) =>
+      t.trim()
+        ? { t, parts: t.split(this.PLACEHOLDER).flatMap((x, i) => [...(i ? [{ t: this.PLACEHOLDER, ph: true }] : []), ...(x ? [{ t: x, ph: false }] : [])]) }
+        : { t },
+    );
+  }
+
+  /** The marked row's name, for the template. */
+  protected readonly focused = computed(() => this.focus()?.name ?? null);
+
+  /**
+   * A name or value cut into the pieces it may wrap between: each piece ends at a dot, and runs of
+   * spaces are pieces of their own. The template puts a <wbr> after every piece and keeps each one
+   * on a line, so `_acme-challenge.static.shop.example.com` wraps as `_acme-challenge.static.` /
+   * `shop.example.com` and never as `_acme-chal` / `lenge…` (a browser also breaks at hyphens).
+   */
+  protected segments(text: string): string[] {
+    return text.match(/[^.\s]*\.|\s+|[^.\s]+/g) ?? [];
+  }
+  /** A chip's colour as a kit tone: green → ok, orange → warn, red → bad, default → neutral. */
+  protected tone(chip: StatusChip): string {
+    return toneOf(chip.colour);
+  }
+  /** The pill's tooltip: the verdict and its sentence, then what was found — the value is not on the row. */
+  protected foundTitle(r: RecordRow, chip: StatusChip): string {
+    return r.found ? `${dotTitle(chip)}\nFound: ${r.found}` : dotTitle(chip);
+  }
+  /** Every line of one table, as a zone file takes them. */
+  protected zoneFile(rows: RecordRow[]): string {
+    return rows.flatMap((r) => r.expected).join('\n');
+  }
+
+  /** The two tables, each only when it has rows: the template draws both from one block. */
+  /**
+   * Once a check has answered, the rows that need somebody come first — wrong (red), then missing
+   * (amber), then could-not-check — so a table of twenty does not hide its one bad record. Before a
+   * check the domains' stored state stands in: a waiting or not-resolving domain's record leads, as
+   * its domain does in the table above. A stable sort: rows of one
+   * verdict keep their order, and a check that changes nothing moves nothing.
+   */
+  protected readonly tables = computed(() =>
+    [
+      { kind: 'delegation', title: 'Delegation', valueHead: 'Target', rows: byUrgency(this.delegations()) },
+      { kind: 'caa', title: 'CAA', valueHead: 'Value', rows: byUrgency(this.caa()) },
+    ].filter((t) => t.rows.length),
+  );
+
+  constructor() {
+    // Scroll the marked row into view once it is drawn. The tab may have only just switched, so
+    // the row may not exist yet in this turn; a timeout lets it render first.
+    effect(() => {
+      const name = this.focused();
+      if (!name) return;
+      setTimeout(() => {
+        const row = Array.from(this.host.nativeElement.querySelectorAll<HTMLElement>('tr[data-record]')).find(
+          (tr) => tr.dataset['record'] === name,
+        );
+        row?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+        // Focus too, so the keyboard is where the eye was sent: Tab goes on to this row's copy buttons.
+        row?.focus({ preventScroll: true });
+      });
+    });
+  }
 
   /**
    * Whether each table has an answer yet, asked per table rather than per panel.
    *
    * A row's chip is the honest source: it is null exactly when no answer covers that name, which is
-   * true both before any check and for the table whose button has not been pressed. Reading a panel
-   * -wide flag instead would have put "Check again" on a table nobody had checked.
+   * true both before any check and for a table the last answer did not cover. Reading a panel-wide
+   * flag instead would have called a table checked that nobody had checked.
    */
   readonly delegationChecked = computed(() => this.delegations().some((r) => r.chip !== null));
   readonly caaChecked = computed(() => this.caa().some((r) => r.chip !== null));
@@ -471,18 +366,22 @@ export class DnsRecordsPanelComponent {
     const rows = new Map<string, RecordRow>();
     for (const d of this.domains()) {
       if (!d.cnameTarget) continue;
+      const pending = activationChip(d).colour !== 'green';
       const existing = rows.get(d.challengeName);
       if (existing) {
         existing.covers.push(d.name);
+        existing.pending ||= pending;
         continue;
       }
       const answer = answers.get(d.challengeName);
       rows.set(d.challengeName, {
         name: d.challengeName,
+        values: [`${d.cnameTarget}.`],
         expected: [zoneLine(d.challengeName, 'CNAME', `${d.cnameTarget}.`)],
         found: answer?.found ?? '',
         chip: answer ? delegationChip(answer.status as DelegationStatus) : null,
         covers: [d.name],
+        pending,
       });
     }
     return [...rows.values()];
@@ -506,6 +405,7 @@ export class DnsRecordsPanelComponent {
       const answer = answers.get(d.caaName);
       rows.set(d.caaName, {
         name: d.caaName,
+        values: [...d.expectedCaa],
         expected: d.expectedCaa.map((rdata) => zoneLine(d.caaName, 'CAA', rdata)),
         found: answer?.found ?? '',
         chip: answer ? caaChip(answer.status as CAAStatus) : null,
@@ -527,11 +427,11 @@ export class DnsRecordsPanelComponent {
     const out = new Map<string, { name: string; status: string; found?: string }>();
     for (const c of this.checks() ?? []) {
       const answer = pick(c);
-      // `not-checked` IS THE ABSENCE OF AN ANSWER, and dropping it here is what makes two buttons
-      // work. The service builds its reply from what a domain needs rather than from what was
-      // asked, so a delegation-only pass still carries a CAA row for every domain — reading
-      // not-checked, because nobody looked. Keeping those would give the CAA table a grey dot and
-      // a "Check again" button for a check that never ran.
+      // `not-checked` IS THE ABSENCE OF AN ANSWER, and dropping it here keeps a row that nobody
+      // looked at on the neutral "not checked" pill. The service builds its reply from what a
+      // domain needs rather than from what was asked, so a reply can carry a CAA row reading
+      // not-checked because nobody looked; keeping it would give that row a verdict pill for a
+      // check that never ran.
       //
       // The same status arrives when the deployment configured no verification resolver, and it
       // collapses into the same thing correctly: nobody looked, and the row says so.
@@ -539,6 +439,20 @@ export class DnsRecordsPanelComponent {
     }
     return out;
   }
+}
+
+/**
+ * red → 0, orange → 1, default (could not check) → 2, green and unchecked → 3. An unchecked row of a
+ * domain the service has not seen delegated (waiting, not resolving) counts as missing, so before a
+ * check the records come in the domain table's order: the ones that need somebody first.
+ */
+function urgency(r: RecordRow): number {
+  if (!r.chip) return r.pending ? 1 : 3;
+  return ({ red: 0, orange: 1, default: 2 } as Record<string, number>)[r.chip.colour] ?? 3;
+}
+
+function byUrgency(rows: RecordRow[]): RecordRow[] {
+  return [...rows].sort((a, b) => urgency(a) - urgency(b));
 }
 
 /**

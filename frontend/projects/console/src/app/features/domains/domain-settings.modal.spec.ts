@@ -1,10 +1,7 @@
 import { TestBed } from '@angular/core/testing';
-import { ApiService, Domain } from '@acme/shared';
-import { provideHttpClient } from '@angular/common/http';
+import { ApiService, DIALOG_DATA, DialogRef, Domain } from '@acme/shared';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideNoopAnimations } from '@angular/platform-browser/animations';
-import { provideNzIconsTesting } from 'ng-zorro-antd/icon/testing';
-import { NZ_MODAL_DATA, NzModalRef } from 'ng-zorro-antd/modal';
 import { DomainSettingsModalComponent } from './domain-settings.modal';
 
 function domain(over: Partial<Domain> = {}): Domain {
@@ -38,12 +35,10 @@ describe('DomainSettingsModalComponent', () => {
     return TestBed.configureTestingModule({
       imports: [DomainSettingsModalComponent],
       providers: [
-        provideHttpClient(),
+        provideHttpClient(withXhr()),
         provideHttpClientTesting(),
-        provideNoopAnimations(),
-        provideNzIconsTesting(),
-        { provide: NZ_MODAL_DATA, useValue: { domain: d } },
-        { provide: NzModalRef, useValue: { close: (v?: Domain) => closed.push(v) } },
+        { provide: DIALOG_DATA, useValue: { domain: d } },
+        { provide: DialogRef, useValue: { close: (v?: Domain) => closed.push(v) } },
       ],
     }).compileComponents();
   }

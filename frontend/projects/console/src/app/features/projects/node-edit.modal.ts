@@ -1,10 +1,6 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { NzButtonModule } from 'ng-zorro-antd/button';
-import { NzFormModule } from 'ng-zorro-antd/form';
-import { NzInputModule } from 'ng-zorro-antd/input';
-import { NZ_MODAL_DATA, NzModalRef, NzModalService } from 'ng-zorro-antd/modal';
-import { ApiService, LBNode, apiErrorMessage } from '@acme/shared';
+import { ApiService, DIALOG_DATA, DialogRef, Dialogs, Field, LBNode, apiErrorMessage } from '@acme/shared';
 /**
  * Editing a node's addresses.
  *
@@ -19,72 +15,53 @@ import { ApiService, LBNode, apiErrorMessage } from '@acme/shared';
  */
 @Component({
   selector: 'app-node-edit-modal',
-  imports: [FormsModule, NzButtonModule, NzFormModule, NzInputModule],
+  imports: [FormsModule, Field],
   template: `
-    <form nz-form nzLayout="vertical" class="ac-modal-form" (ngSubmit)="save()">
-      <nz-form-item>
-        <nz-form-label>IPv4</nz-form-label>
-        <nz-form-control>
-          <input nz-input name="ipv4" [(ngModel)]="ipv4" placeholder="203.0.113.10" autocomplete="off" />
-        </nz-form-control>
-      </nz-form-item>
+    <form class="kit-form" (ngSubmit)="save()">
+      <app-field label="IPv4">
+        <input name="ipv4" class="kit-mono" [(ngModel)]="ipv4" placeholder="203.0.113.10" autocomplete="off" />
+      </app-field>
+      <!-- The old second paragraph ("records already published keep pointing at the old address")
+           is the hint: one line, under the field it is about. -->
+      <app-field label="IPv6" hint="At least one address. Published records keep the old one until republished." [error]="error()">
+        <input name="ipv6" class="kit-mono" [(ngModel)]="ipv6" placeholder="2001:db8::10" autocomplete="off" />
+      </app-field>
 
-      <nz-form-item>
-        <nz-form-label>IPv6</nz-form-label>
-        <nz-form-control nzExtra="At least one address is required. Clearing both is refused.">
-          <input nz-input name="ipv6" [(ngModel)]="ipv6" placeholder="2001:db8::10" autocomplete="off" />
-        </nz-form-control>
-      </nz-form-item>
-
-      <p class="ac-hint">
-        The DNS plan changes with this. Records already published by the customer keep pointing at
-        the old address until they republish.
-      </p>
-
-      @if (error(); as msg) {
-        <p class="ac-error">{{ msg }}</p>
-      }
-
-      <div class="actions">
-        <button nz-button type="button" (click)="ref.close()">Cancel</button>
-        <button nz-button nzType="primary" type="submit" [nzLoading]="saving()" [disabled]="!valid()">
-          Save addresses
+      <footer class="kit-dialog-foot">
+        <button type="button" (click)="ref.close()">Cancel</button>
+        <button class="primary" type="submit" [disabled]="!valid() || saving()" [attr.aria-busy]="saving()">
+          Save
         </button>
-      </div>
+      </footer>
     </form>
   `,
-  styles: [
-    `
-      .actions {
-        display: flex;
-        justify-content: flex-end;
-        gap: 0.5rem;
-        margin-top: 1.5rem;
-      }
-    `,
-  ],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  styles: `
+    .kit-form { max-width: none; }
+    .kit-dialog-foot { margin-top: var(--space-2); }
+  `,
 })
 export class NodeEditModalComponent {
   private readonly api = inject(ApiService);
-  readonly ref = inject(NzModalRef<NodeEditModalComponent, LBNode | undefined>);
-  readonly data = inject<LBNode>(NZ_MODAL_DATA);
+  readonly ref = inject(DialogRef<LBNode>);
+  readonly data = inject(DIALOG_DATA) as LBNode;
 
   readonly saving = signal(false);
   readonly error = signal<string | null>(null);
 
-  ipv4 = this.data.ipv4 ?? '';
-  ipv6 = this.data.ipv6 ?? '';
+  // Signals, so the submit button's [disabled] follows typing at once under OnPush (see the
+  // create dialog): a plain field left the first Enter hitting a stale, disabled button.
+  readonly ipv4 = signal(this.data.ipv4 ?? '');
+  readonly ipv6 = signal(this.data.ipv6 ?? '');
 
-  valid(): boolean {
-    return !!(this.ipv4.trim() || this.ipv6.trim());
-  }
+  readonly valid = computed(() => !!(this.ipv4().trim() || this.ipv6().trim()));
 
   save(): void {
     if (!this.valid() || this.saving()) return;
     this.saving.set(true);
     this.error.set(null);
     this.api
-      .patch<LBNode>(`/nodes/${this.data.id}`, { ipv4: this.ipv4.trim(), ipv6: this.ipv6.trim() })
+      .patch<LBNode>(`/nodes/${this.data.id}`, { ipv4: this.ipv4().trim(), ipv6: this.ipv6().trim() })
       .subscribe({
         next: (updated) => this.ref.close(updated),
         error: (err) => {
@@ -95,12 +72,10 @@ export class NodeEditModalComponent {
   }
 }
 
-export function openNodeEditModal(modal: NzModalService, node: LBNode) {
-  return modal.create<NodeEditModalComponent, LBNode>({
-    nzTitle: `Addresses of node “${node.label}”`,
-    nzContent: NodeEditModalComponent,
-    nzData: node,
-    nzFooter: null,
-    nzWidth: 420,
-  }) as NzModalRef<NodeEditModalComponent, LBNode | undefined>;
+export function openNodeEditModal(dialogs: Dialogs, node: LBNode): DialogRef<LBNode> {
+  return dialogs.open<NodeEditModalComponent, LBNode, LBNode>(NodeEditModalComponent, {
+    title: `Node “${node.label}”`,
+    data: node,
+    width: '26rem',
+  });
 }

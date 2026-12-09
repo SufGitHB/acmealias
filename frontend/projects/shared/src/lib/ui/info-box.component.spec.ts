@@ -1,12 +1,10 @@
 import { TestBed } from '@angular/core/testing';
-import { provideNoopAnimations } from '@angular/platform-browser/animations';
-import { provideNzIconsTesting } from 'ng-zorro-antd/icon/testing';
 import { InfoBoxComponent } from './info-box.component';
 
 function build(key: string, text = 'the body of the box') {
   TestBed.configureTestingModule({
     imports: [InfoBoxComponent],
-    providers: [provideNoopAnimations(), provideNzIconsTesting()],
+    providers: [],
   });
   const fixture = TestBed.createComponent(InfoBoxComponent);
   fixture.componentRef.setInput('key', key);
@@ -25,7 +23,7 @@ describe('InfoBoxComponent', () => {
 
   it('starts open, because a box collapsed on first sight is a box nobody opens', () => {
     const fixture = build('first');
-    expect(fixture.componentInstance.open()).toBeTrue();
+    expect(fixture.componentInstance.open()).toBe(true);
     expect(fixture.nativeElement.textContent).toContain('the body of the box');
   });
 
@@ -34,7 +32,7 @@ describe('InfoBoxComponent', () => {
     fixture.componentInstance.toggle();
     fixture.detectChanges();
 
-    expect(fixture.componentInstance.open()).toBeFalse();
+    expect(fixture.componentInstance.open()).toBe(false);
     expect(fixture.nativeElement.textContent).toContain('A heading');
     expect(fixture.nativeElement.textContent).not.toContain('the body of the box');
   });
@@ -45,17 +43,17 @@ describe('InfoBoxComponent', () => {
     expect(localStorage.getItem('acme.infobox.remembered')).toBe('closed');
 
     TestBed.resetTestingModule();
-    expect(build('remembered').componentInstance.open()).toBeFalse();
+    expect(build('remembered').componentInstance.open()).toBe(false);
     TestBed.resetTestingModule();
     // A different box is a different decision: closing one must not close the rest.
-    expect(build('a-different-box').componentInstance.open()).toBeTrue();
+    expect(build('a-different-box').componentInstance.open()).toBe(true);
   });
 
   it('stores nothing for a box that is open, so the default can change without stale keys', () => {
     const fixture = build('reopened');
     fixture.componentInstance.toggle();
     fixture.componentInstance.toggle();
-    expect(fixture.componentInstance.open()).toBeTrue();
+    expect(fixture.componentInstance.open()).toBe(true);
     expect(localStorage.getItem('acme.infobox.reopened')).toBeNull();
   });
 
@@ -63,11 +61,15 @@ describe('InfoBoxComponent', () => {
     // A private window, blocked site data, a thumbnail renderer: reading localStorage THROWS in
     // some contexts rather than returning null, and a box that took the console down with it
     // would be a preference costing a screen.
-    const getItem = spyOn(Storage.prototype, 'getItem').and.throwError('SecurityError');
-    const key = spyOn(Storage.prototype, 'key').and.throwError('SecurityError');
+    const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('SecurityError');
+    });
+    const key = vi.spyOn(Storage.prototype, 'key').mockImplementation(() => {
+      throw new Error('SecurityError');
+    });
     expect(() => build('unstorable')).not.toThrow();
-    getItem.and.callThrough();
-    key.and.callThrough();
+    getItem.mockRestore();
+    key.mockRestore();
   });
 
   it('is a block, so the margins call sites ask for are not silently ignored', () => {

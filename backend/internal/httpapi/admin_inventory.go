@@ -50,6 +50,10 @@ type projectView struct {
 	// nodes and domains themselves two fields up.
 	NodeCount   *int `json:"nodeCount,omitempty"`
 	DomainCount *int `json:"domainCount,omitempty"`
+	// DomainsWaiting is how many of those domains are waiting for delegation or
+	// no longer resolving — the one count on a listing row that asks somebody to
+	// act. Same pointer rule: the detail carries the domains and their stamps.
+	DomainsWaiting *int `json:"domainsWaiting,omitempty"`
 }
 
 type nodeView struct {
@@ -163,8 +167,8 @@ func (a *admin) toProjectListing(p store.ProjectListing, subj authz.Subject) pro
 	// cleared rather than left as the empty slice toProject builds: a `nodes: []`
 	// on a row that has four of them is a claim, and the console would render it.
 	v.Nodes = nil
-	nodes, domains := p.NodeCount, p.DomainCount
-	v.NodeCount, v.DomainCount = &nodes, &domains
+	nodes, domains, waiting := p.NodeCount, p.DomainCount, p.DomainsWaiting
+	v.NodeCount, v.DomainCount, v.DomainsWaiting = &nodes, &domains, &waiting
 	return v
 }
 
@@ -217,6 +221,10 @@ func (a *admin) toDomain(d model.Domain, aliases map[model.ID]model.Alias) domai
 // `q` matches EITHER field because that is how an operator searches — they
 // remember "the shop one" without remembering whether the word is in the slug
 // or the display name, and two separate parameters would only make them guess.
+//
+// `sort=attention` puts the projects that need somebody first (a domain waiting,
+// or no node); absent, the order is by slug. Anything else is a 400 rather than
+// a silent default, so a typo does not look like a working sort.
 func (a *admin) listProjects(c echo.Context) error {
 	sc, err := a.scope(c)
 	if err != nil {
@@ -230,8 +238,12 @@ func (a *admin) listProjects(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	order := store.ProjectOrder(c.QueryParam("sort"))
+	if order != store.ProjectsBySlug && order != store.ProjectsByAttention {
+		return echo.NewHTTPError(http.StatusBadRequest, "sort must be attention or absent")
+	}
 	ps, total, err := inventory.ListProjectsPage(c.Request().Context(), a.db(), sc, subj,
-		c.QueryParam("q"), page.Limit, page.Offset)
+		c.QueryParam("q"), order, page.Limit, page.Offset)
 	if err != nil {
 		return err
 	}

@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, TemplateRef, computed, input, signal } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
-import { NzAlertModule } from 'ng-zorro-antd/alert';
-import { NzIconModule } from 'ng-zorro-antd/icon';
+import { Icon } from '../../kit/icon';
+import type { IconName } from '../../kit/icons';
 
 /**
  * Where an info box remembers whether it is open.
@@ -10,6 +10,14 @@ import { NzIconModule } from 'ng-zorro-antd/icon';
  * renamed starts open again rather than inheriting a stranger's state.
  */
 const STORAGE_PREFIX = 'acme.infobox.';
+
+const TONES = { info: 'info', warning: 'warn', error: 'bad', success: 'ok' } as const;
+const ICONS_BY_TYPE: Record<'info' | 'warning' | 'error' | 'success', IconName> = {
+  info: 'info',
+  warning: 'warning',
+  error: 'close-circle',
+  success: 'check-circle',
+};
 
 /**
  * An info box that can be folded away to its heading, and stays that way.
@@ -33,70 +41,68 @@ const STORAGE_PREFIX = 'acme.infobox.';
  * than returning null in some contexts.
  *
  * The body arrives as a TemplateRef rather than through <ng-content>, so it is only instantiated
- * while the box is open — projected content in a conditional template is the one Angular corner
- * where "is it in the DOM" stops being obvious, and a collapsed box must not be paying for markup
- * nobody can see. Callers that only have a sentence pass `text` instead.
+ * while the box is open. Callers that only have a sentence pass `text` instead. Drawn as the kit's
+ * `.kit-msg` in the tone of its type (redesign-ui-idp-kit, task 5.3).
  */
 @Component({
   selector: 'app-info-box',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [NgTemplateOutlet, NzAlertModule, NzIconModule],
+  imports: [NgTemplateOutlet, Icon],
   template: `
-    <nz-alert
-      class="box"
-      [class.collapsed]="!open()"
-      [nzType]="type()"
-      nzShowIcon
-      [nzMessage]="head"
-      [nzDescription]="open() ? content : null"
-    />
-
-    <ng-template #head>
+    <div class="kit-msg box" [class]="tone()" [class.collapsed]="!open()">
       <!--
-        The heading IS the control. A separate chevron button beside it would be a second target
-        for one action, and the heading of a box that folds is the thing everybody clicks anyway.
-        aria-expanded is what makes that legible to a screen reader; the chevron is decoration and
-        says so.
+        The heading IS the control: a separate chevron button beside it would be a second target for
+        one action. aria-expanded makes that legible to a screen reader; the chevron is decoration.
       -->
       <button type="button" class="toggle" [attr.aria-expanded]="open()" (click)="toggle()">
+        <app-icon class="lead" [name]="icon()" />
         <span class="heading">{{ heading() }}</span>
-        <span class="chevron" nz-icon nzType="down" aria-hidden="true"></span>
+        <app-icon class="chevron" name="chevron-down" />
       </button>
-    </ng-template>
-
-    <ng-template #content>
-      @if (body(); as tpl) {
-        <ng-container *ngTemplateOutlet="tpl" />
-      } @else {
-        {{ text() }}
+      @if (open()) {
+        <div class="text">
+          @if (body(); as tpl) {
+            <ng-container *ngTemplateOutlet="tpl" />
+          } @else {
+            {{ text() }}
+          }
+        </div>
       }
-    </ng-template>
+    </div>
   `,
   styles: [
     `
-      /* THE HOST IS BLOCK, and this is the line whose absence broke the spacing on two screens.
-         A component element has no default display, so it is INLINE — and a margin-block on an
-         inline box is ignored outright. Every call site that had asked for room around its alert
-         (.intro on the project list, .panel-note on the keys panel) went on asking, correctly, and
-         got nothing, so the box sat flush against the table under it. Setting it here rather than
-         at each call site is what stops the next one rediscovering it. */
+      /* A block, so the margins call sites ask for are not ignored (a component element is inline). */
       :host {
         display: block;
       }
       .box {
-        display: block;
+        margin: 0;
       }
-      /* The alert's own description padding is what would leave a collapsed box a few pixels
-         taller than its heading. With no description rendered there is nothing to pad, so this
-         only tightens the message row itself. */
-      .collapsed ::ng-deep .ant-alert-message {
-        margin-bottom: 0;
+      /* Help is quiet: no tint, a thin rule at the left, muted small text. It is there for the first
+         visit and must not compete with the screen's content on the fiftieth. Warnings and errors
+         keep their tinted band: those are messages, not help. */
+      .box.info {
+        padding: var(--space-1) 0 var(--space-1) var(--space-3);
+        background: transparent;
+        border-left: 2px solid var(--color-border-strong);
+        border-radius: 0;
+        color: var(--color-text-muted);
+        max-width: 72ch;
+      }
+      .box.info .heading {
+        font-weight: 500;
+      }
+      .box.info .text {
+        color: var(--color-text-muted);
+        max-width: 72ch;
       }
       .toggle {
         display: flex;
         align-items: center;
-        gap: 0.5rem;
+        gap: var(--space-2);
         width: 100%;
+        min-height: 0;
         padding: 0;
         border: 0;
         background: none;
@@ -105,21 +111,29 @@ const STORAGE_PREFIX = 'acme.infobox.';
         text-align: left;
         cursor: pointer;
       }
-      .heading {
-        font-weight: 500;
+      .toggle:hover {
+        background: none;
       }
-      /* One icon for both states, turned over. Registering a second glyph in every application
-         that uses this — the staff console registers three icons in total — to say "up" when the
-         one already there says "down" upside down is not worth the import. */
+      .heading {
+        font-weight: 600;
+      }
       .chevron {
         margin-inline-start: auto;
-        font-size: 0.75rem;
-        opacity: 0.65;
-        transition: transform 0.15s ease;
+        opacity: 0.7;
+        transition: transform var(--transition-fast);
       }
-      .open .chevron,
       .toggle[aria-expanded='true'] .chevron {
         transform: rotate(180deg);
+      }
+      .text {
+        margin: var(--space-2) 0 0 calc(1.1em + var(--space-2));
+        color: var(--color-text);
+      }
+      .text ::ng-deep p {
+        margin: 0 0 var(--space-2);
+      }
+      .text ::ng-deep p:last-child {
+        margin-bottom: 0;
       }
     `,
   ],
@@ -132,8 +146,10 @@ export class InfoBoxComponent {
   readonly body = input<TemplateRef<unknown> | null>(null);
   /** The body, for a caller that has a sentence. Ignored when `body` is set. */
   readonly text = input('');
-  /** `info` unless a caller has a reason; the type is the alert's, not a second vocabulary. */
+  /** `info` unless a caller has a reason. The names are the old alert's; they map onto the kit's tones. */
   readonly type = input<'info' | 'warning' | 'error' | 'success'>('info');
+  protected readonly tone = computed(() => TONES[this.type()]);
+  protected readonly icon = computed<IconName>(() => ICONS_BY_TYPE[this.type()]);
 
   private readonly closed = signal<Set<string>>(readClosed());
 

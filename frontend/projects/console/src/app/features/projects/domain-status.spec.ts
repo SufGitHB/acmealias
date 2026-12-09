@@ -101,15 +101,22 @@ describe('caaChip', () => {
     // anyone issue and therefore lets us. That is the wrong question for a customer who has
     // delegated their challenge name to this service: "anyone may issue" then includes us, and
     // saying "no restriction — nothing to do" was telling them the opposite of what was true.
+    //
+    // Not green, and not red either (review round 2): it is optional hardening left undone, and a
+    // red dot on every active domain drowned out the one state that really blocks issuance.
     const chip = caaChip('not-published');
-    expect(chip.colour).toBe('red');
+    expect(chip.colour).not.toBe('green');
+    expect(chip.colour).not.toBe('red');
     expect(chip.label).toBe('no CAA published');
+    expect(chip.tooltip).toContain('including us');
   });
 
   it('separates a record that authorises everybody from one bound to an account', () => {
     // The state most customers who have thought about CAA at all are in, and a real finding
     // rather than a nag: the fix is one parameter on a line they already publish.
-    expect(caaChip('unconstrained').colour).toBe('orange');
+    // Neutral like an absent set: hardening, not a fault — only the label and tooltip tell them apart.
+    expect(caaChip('unconstrained').colour).toBe('default');
+    expect(caaChip('unconstrained').label).not.toBe(caaChip('not-published').label);
     expect(caaChip('correct').colour).toBe('green');
     expect(caaChip('unconstrained').tooltip).toContain('accounturi');
     expect(caaChip('undetermined').colour).toBe('default');
@@ -143,7 +150,7 @@ describe('caaChip', () => {
     const caa: CAAStatus[] = ['correct', 'not-published', 'blocking'];
     const delegation: DelegationStatus[] = ['correct', 'missing', 'incorrect'];
     const spoken = new Set(delegation.map((s) => delegationChip(s).label));
-    for (const s of caa) expect(spoken.has(caaChip(s).label)).toBeFalse();
+    for (const s of caa) expect(spoken.has(caaChip(s).label)).toBe(false);
   });
 });
 

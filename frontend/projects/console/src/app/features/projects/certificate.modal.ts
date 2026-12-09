@@ -1,8 +1,7 @@
 import { DatePipe } from '@angular/common';
-import { Component, OnInit, inject, signal } from '@angular/core';
-import { NZ_MODAL_DATA, NzModalRef, NzModalService } from 'ng-zorro-antd/modal';
-import { NzButtonModule } from 'ng-zorro-antd/button';
-import { AddressObservation, ApiService, CertificateState, Domain, apiErrorMessage } from '@acme/shared';
+import { Component, OnInit, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { AddressObservation, ApiService, CertificateState, DIALOG_DATA, DialogRef, Dialogs, Domain, Tooltip, apiErrorMessage } from '@acme/shared';
+import { toneOf } from '@acme/shared';
 import { certificateChip } from './domain-status';
 
 /** What the TLS dot describes: the domain, and the state that coloured the dot. */
@@ -29,32 +28,31 @@ export interface CertificateModalData {
  */
 @Component({
   selector: 'app-certificate-modal',
-  imports: [DatePipe, NzButtonModule],
+  imports: [DatePipe, Tooltip],
   template: `
     <p>{{ verdict().tooltip }}</p>
-
-    <p class="ac-hint">
-      Observed as <code class="ac-mono">{{ data.state.serverName }}</code> on port 443, against the
-      addresses of this project’s nodes. We hold no certificate and no key for this domain — this
-      is a handshake and nothing more.
+    <p class="kit-hint">
+      Observed as <code>{{ data.state.serverName }}</code> on port 443 at your nodes’ addresses. A
+      handshake only: we hold no certificate or key.
     </p>
 
     <h3>Addresses</h3>
     @for (o of addresses(); track o.nodeId + o.family) {
       <div class="address">
         <p class="head">
-          <span class="dot" [class]="'dot-' + band(o).colour"></span>
+          <span class="kit-dot" [class]="'kit-dot ' + tone(band(o).colour)" [attr.aria-label]="band(o).label" role="img"></span>
           <strong>{{ o.nodeLabel || 'Unknown node' }}</strong>
-          <span class="ac-mono">{{ o.address }}</span>
-          <span class="ac-hint">{{ o.family }}</span>
+          <span class="kit-mono">{{ o.address }}</span>
+          <span class="kit-hint">{{ o.family }}</span>
+          <span class="kit-hint stamp">{{ o.observedAt | date: 'medium' }}</span>
         </p>
         @if (o.outcome === 'observed') {
-          <dl>
+          <dl class="kit-dl">
             <dt>Expires</dt>
             <dd>{{ o.notAfter | date: 'medium' }} · {{ remaining(o) }}</dd>
             <dt>Issuer</dt>
             <dd>{{ o.issuer || 'not stated' }}</dd>
-            <dt>Covers {{ data.state.serverName }}</dt>
+            <dt>Covers name</dt>
             <dd>{{ o.coversServerName ? 'yes' : 'no — every client refuses it for this name' }}</dd>
             <dt>Chain</dt>
             <!-- Recorded and shown, and it colours nothing (G12, task 12.5). We complete the
@@ -64,138 +62,76 @@ export interface CertificateModalData {
             <dd>{{ o.chainTrusted ? 'trusted by this machine' : 'not trusted by this machine' }}</dd>
           </dl>
         } @else {
-          <p class="ac-hint">
-            {{ failure(o) }} This says nothing about whether your node is working — we cannot tell
-            that apart from our own transit, a firewall dropping us, or a listener that is not on
-            443.
-          </p>
+          <!-- Our failure, never a verdict on the node: we cannot tell our own transit, a firewall
+               dropping us or a listener not on 443 apart from a broken node. -->
+          <p class="kit-hint">{{ failure(o) }} This says nothing about whether your node works.</p>
         }
-        <p class="ac-hint stamp">Looked at {{ o.observedAt | date: 'medium' }}</p>
       </div>
     } @empty {
-      <p class="ac-hint">
-        Nothing has been observed yet. The first pass runs within the observation interval — there
-        is nothing to do and nothing has gone wrong.
-      </p>
+      <p class="kit-hint">Not observed yet. The first pass runs within the observation interval.</p>
     }
 
     <h3>History</h3>
     @if (historyProblem(); as msg) {
       <!-- The service's own sentence, not a second copy of it kept here (task 8.8). A refusal
            this console restated would be the copy that goes stale the day the wording changes. -->
-      <p class="ac-hint">{{ msg }}</p>
+      <p class="kit-hint">{{ msg }}</p>
     } @else if (history() === null) {
-      <p class="ac-hint">Loading…</p>
+      <p class="kit-hint">Loading…</p>
     } @else {
-      @if (history()!.length) {
-        <table class="history">
+      <div class="kit-table-scroll">
+        <table class="kit-table" style="--table-min: 28rem">
+          <colgroup>
+            <col style="width: 9rem" />
+            <col />
+            <col style="width: 7rem" />
+            <col style="width: 6rem" />
+          </colgroup>
           <thead>
             <tr>
-              <th>When</th>
-              <th>Node</th>
-              <th>Address</th>
-              <th>Outcome</th>
-              <th>Expires</th>
+              <th scope="col">When</th>
+              <th scope="col">Node</th>
+              <th scope="col">Outcome</th>
+              <th scope="col">Expires</th>
             </tr>
           </thead>
           <tbody>
             @for (o of history()!; track o.observedAt + o.nodeId + o.family) {
               <tr>
-                <td>{{ o.observedAt | date: 'short' }}</td>
-                <td>{{ o.nodeLabel || '—' }}</td>
-                <td class="ac-mono">{{ o.address }}</td>
-                <td>{{ o.outcome }}</td>
-                <td>{{ o.notAfter ? (o.notAfter | date: 'shortDate') : '—' }}</td>
+                <td class="kit-nowrap">{{ o.observedAt | date: 'short' }}</td>
+                <td class="kit-clip-lines">
+                  <span>{{ o.nodeLabel || '—' }}</span>
+                  <span class="kit-mono kit-hint" [appTooltip]="o.address">{{ o.address }}</span>
+                </td>
+                <td class="kit-clip">{{ o.outcome }}</td>
+                <td class="kit-nowrap">{{ o.notAfter ? (o.notAfter | date: 'shortDate') : '—' }}</td>
               </tr>
+            } @empty {
+              <tr><td class="kit-empty" colspan="4">Nothing recorded yet.</td></tr>
             }
           </tbody>
         </table>
-      } @else {
-        <p class="ac-hint">Nothing recorded yet.</p>
-      }
+      </div>
     }
 
-    <div class="actions">
-      <button nz-button nzType="primary" (click)="ref.close()">Close</button>
-    </div>
+    <footer class="kit-dialog-foot">
+      <button type="button" class="primary" (click)="ref.close()">Close</button>
+    </footer>
   `,
-  styles: [
-    `
-      p {
-        margin: 0 0 0.75rem;
-      }
-      h3 {
-        margin: 1.5rem 0 0.5rem;
-        font-size: 1rem;
-        font-weight: 500;
-      }
-      .address {
-        margin-bottom: 1rem;
-        padding-bottom: 0.75rem;
-        border-bottom: 1px solid var(--ac-line);
-      }
-      .head {
-        display: flex;
-        align-items: baseline;
-        gap: 0.5rem;
-        margin-bottom: 0.25rem;
-      }
-      .dot {
-        width: 0.625rem;
-        height: 0.625rem;
-        border-radius: 50%;
-        display: inline-block;
-      }
-      .dot-green {
-        background: var(--ac-ok, #52c41a);
-      }
-      .dot-orange {
-        background: var(--ac-warn, #fa8c16);
-      }
-      .dot-red {
-        background: var(--ac-error, #f5222d);
-      }
-      .dot-default {
-        background: var(--ac-line, #d9d9d9);
-      }
-      dl {
-        display: grid;
-        grid-template-columns: auto 1fr;
-        gap: 0.125rem 0.75rem;
-        margin: 0;
-      }
-      dt {
-        color: var(--ac-muted);
-        font-size: 0.8125rem;
-      }
-      dd {
-        margin: 0;
-      }
-      .stamp {
-        margin: 0.25rem 0 0;
-      }
-      .history {
-        width: 100%;
-        border-collapse: collapse;
-        font-size: 0.8125rem;
-      }
-      .history th,
-      .history td {
-        text-align: left;
-        padding: 0.25rem 0.5rem 0.25rem 0;
-        border-bottom: 1px solid var(--ac-line);
-      }
-      .actions {
-        display: flex;
-        justify-content: flex-end;
-        margin-top: 1rem;
-      }
-    `,
-  ],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  styles: `
+    p { margin: 0 0 var(--space-3); }
+    h3 { margin: var(--space-5) 0 var(--space-2); font-size: var(--font-size-m); }
+    .address { padding: var(--space-3) 0; border-top: 1px solid var(--color-border); }
+    .head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); }
+    .stamp { margin-left: auto; }
+    .kit-table th, .kit-table td { padding-inline: var(--space-2); }
+  `,
 })
 export class CertificateModalComponent implements OnInit {
-  readonly ref = inject(NzModalRef<CertificateModalComponent, void>);
-  readonly data = inject<CertificateModalData>(NZ_MODAL_DATA);
+  readonly ref = inject(DialogRef<void>);
+  readonly data = inject(DIALOG_DATA) as CertificateModalData;
+  protected readonly tone = toneOf;
   private readonly api = inject(ApiService);
 
   readonly history = signal<AddressObservation[] | null>(null);
@@ -223,7 +159,7 @@ export class CertificateModalComponent implements OnInit {
         this.historyProblem.set(
           msg.includes('part of a team account')
             ? msg
-            : 'The history could not be loaded. The current state above is unaffected.',
+            : 'The history could not be loaded.',
         );
       },
     });
@@ -282,12 +218,10 @@ export class CertificateModalComponent implements OnInit {
 }
 
 /** Opens the observation. It returns nothing: the fix, where there is one, is a deployment. */
-export function openCertificateModal(modal: NzModalService, data: CertificateModalData) {
-  return modal.create<CertificateModalComponent, CertificateModalData>({
-    nzTitle: `The certificate on “${data.domain.name}”`,
-    nzContent: CertificateModalComponent,
-    nzData: data,
-    nzFooter: null,
-    nzWidth: 720,
+export function openCertificateModal(dialogs: Dialogs, data: CertificateModalData): DialogRef<void> {
+  return dialogs.open<CertificateModalComponent, CertificateModalData, void>(CertificateModalComponent, {
+    title: `Certificate on “${data.domain.name}”`,
+    data,
+    width: '45rem',
   });
 }

@@ -38,19 +38,19 @@ describe('challengeFqdn', () => {
 // Mirrors dnsname.Covers (design G8/2.3): exactly one label beneath the wildcard's base.
 describe('coveredByWildcard', () => {
   it('covers exactly one label beneath', () => {
-    expect(coveredByWildcard('*.example.com', 'www.example.com')).toBeTrue();
-    expect(coveredByWildcard('*.example.com', 'EXAMPLE.COM')).toBeFalse();
+    expect(coveredByWildcard('*.example.com', 'www.example.com')).toBe(true);
+    expect(coveredByWildcard('*.example.com', 'EXAMPLE.COM')).toBe(false);
   });
 
   it('does not cover the apex itself', () => {
-    expect(coveredByWildcard('*.example.com', 'example.com')).toBeFalse();
+    expect(coveredByWildcard('*.example.com', 'example.com')).toBe(false);
   });
 
   it('does not cover two labels beneath', () => {
-    expect(coveredByWildcard('*.example.com', 'a.b.example.com')).toBeFalse();
+    expect(coveredByWildcard('*.example.com', 'a.b.example.com')).toBe(false);
   });
 
   it('is false for a non-wildcard pattern', () => {
-    expect(coveredByWildcard('example.com', 'www.example.com')).toBeFalse();
+    expect(coveredByWildcard('example.com', 'www.example.com')).toBe(false);
   });
 });

@@ -1,12 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input, model } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { NzButtonModule } from 'ng-zorro-antd/button';
-import { NzFormModule } from 'ng-zorro-antd/form';
-import { NzIconModule } from 'ng-zorro-antd/icon';
-import { NzInputModule } from 'ng-zorro-antd/input';
-import { NzSelectModule } from 'ng-zorro-antd/select';
-import { NzTableModule } from 'ng-zorro-antd/table';
-import { NzTagModule } from 'ng-zorro-antd/tag';
+import { Icon, Tooltip } from '@acme/shared';
 import { ACTIONS, ANY, Grant, OBJECT_TYPES } from './roles.models';
 
 /**
@@ -24,98 +18,91 @@ import { ACTIONS, ANY, Grant, OBJECT_TYPES } from './roles.models';
 @Component({
   selector: 'app-grant-composer',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [
-    FormsModule,
-    NzButtonModule,
-    NzFormModule,
-    NzIconModule,
-    NzInputModule,
-    NzSelectModule,
-    NzTableModule,
-    NzTagModule,
-  ],
+  imports: [FormsModule, Icon, Tooltip],
   template: `
-    <nz-table #t [nzData]="grants()" nzSize="small" [nzShowPagination]="false">
-      <thead>
-        <tr>
-          <th>Applies to</th>
-          <th>Object</th>
-          <th>Action</th>
-          <th>Reaches contained objects</th>
-          <th></th>
-        </tr>
-      </thead>
-      <tbody>
-        @for (g of t.data; track $index) {
+    <div class="kit-table-scroll">
+      <table class="kit-table" style="--table-min: 28rem">
+        <colgroup>
+          <col style="width: 14rem" />
+          <col />
+          <col class="actions-1" />
+        </colgroup>
+        <thead>
           <tr>
-            <td>{{ label(g.type) }}</td>
-            <td class="ac-mono">{{ g.objectId || 'anything of that type' }}</td>
-            <td>{{ actionLabel(g.action) }}</td>
-            <td>{{ g.inheritable ? 'yes' : 'no' }}</td>
-            <td>
-              <button nz-button nzSize="small" nzDanger (click)="remove($index)">Remove</button>
-            </td>
+            <th scope="col">Applies to</th>
+            <th scope="col">Action</th>
+            <th scope="col"><span class="visually-hidden">Actions</span></th>
           </tr>
-        } @empty {
-          <tr>
-            <td colspan="5" class="ac-empty">
-              No grants. A role with none confers nothing, which is a valid thing to save — it is how a
-              role is parked without deleting it.
-            </td>
-          </tr>
-        }
-      </tbody>
-    </nz-table>
+        </thead>
+        <tbody>
+          @for (g of grants(); track $index) {
+            <tr>
+              <!-- The scope in one column: the type and the object on one line, and under it whether it reaches
+                   what that object contains (moot for the whole account). -->
+              <td class="kit-clip-lines">
+                <span [appTooltip]="label(g.type) + (g.objectId ? ' ' + g.objectId : '')">
+                  {{ label(g.type) }}
+                  @if (g.objectId) { <span class="kit-mono">{{ g.objectId }}</span> } @else if (g.type !== '*') { <span class="kit-hint">any</span> }
+                </span>
+                @if (g.type !== '*') {
+                  <span class="kit-hint">{{ g.inheritable ? 'and what it contains' : 'only itself' }}</span>
+                }
+              </td>
+              <td class="kit-clip" [appTooltip]="actionLabel(g.action)">{{ actionLabel(g.action) }}</td>
+              <td class="row-actions">
+                <button type="button" class="icon-btn danger" aria-label="Remove grant" appTooltip="Remove grant" (click)="remove($index)">
+                  <app-icon name="delete" />
+                </button>
+              </td>
+            </tr>
+          } @empty {
+            <!-- A role with no grants confers nothing, which is a valid thing to save: it is how a
+                 role is parked without deleting it. -->
+            <tr><td colspan="3" class="kit-empty">No grants: this role confers nothing.</td></tr>
+          }
+        </tbody>
+      </table>
+    </div>
 
-    <form nz-form nzLayout="inline" class="ac-add" (ngSubmit)="add()">
-      <nz-form-item>
-        <nz-form-control>
-          <nz-select [(ngModel)]="draftType" name="type" nzPlaceHolder="Applies to" style="min-width: 14rem">
-            @for (t of types; track t.value) {
-              <nz-option [nzValue]="t.value" [nzLabel]="t.label" />
-            }
-          </nz-select>
-        </nz-form-control>
-      </nz-form-item>
-      <nz-form-item>
-        <nz-form-control>
-          <input nz-input name="objectId" [(ngModel)]="draftObjectId" placeholder="object id (blank = any)" />
-        </nz-form-control>
-      </nz-form-item>
-      <nz-form-item>
-        <nz-form-control>
-          <nz-select [(ngModel)]="draftAction" name="action" nzPlaceHolder="Action" style="min-width: 18rem">
-            @for (a of offeredActions(); track a.value) {
-              <nz-option [nzValue]="a.value" [nzLabel]="a.label" />
-            }
-          </nz-select>
-        </nz-form-control>
-      </nz-form-item>
-      <nz-form-item>
-        <nz-form-control>
-          <label>
-            <input type="checkbox" name="inheritable" [(ngModel)]="draftInheritable" />
-            reaches contained objects
-          </label>
-        </nz-form-control>
-      </nz-form-item>
-      <button nz-button nzType="dashed" [disabled]="!draftType() || !draftAction()">
-        <span nz-icon nzType="plus"></span>
+    <form class="add" (ngSubmit)="add()">
+      <select [(ngModel)]="draftType" name="type" aria-label="Applies to">
+        @for (t of types; track t.value) {
+          <option [ngValue]="t.value">{{ t.label }}</option>
+        }
+      </select>
+      <input name="objectId" [(ngModel)]="draftObjectId" placeholder="Object id (blank = any)" aria-label="Object id" autocomplete="off" />
+      <select [(ngModel)]="draftAction" name="action" aria-label="Action">
+        <option [ngValue]="''" disabled>Action…</option>
+        @for (a of offeredActions(); track a.value) {
+          <option [ngValue]="a.value">{{ a.label }}</option>
+        }
+      </select>
+      <label class="kit-check">
+        <input type="checkbox" name="inheritable" [(ngModel)]="draftInheritable" />
+        Reaches contained
+      </label>
+      <button type="submit" [disabled]="!draftType() || !draftAction()">
+        <app-icon name="plus" />
         Add grant
       </button>
     </form>
   `,
   styles: [
     `
-      .ac-add {
-        margin-block-start: 0.75rem;
+      .add {
+        display: grid;
+        grid-template-columns: minmax(9rem, 1fr) minmax(9rem, 1fr) minmax(11rem, 1.4fr) auto auto;
+        align-items: center;
+        gap: var(--space-2);
+        margin-top: var(--space-3);
+        padding: var(--space-3);
+        background: var(--color-surface-sunken);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-m);
       }
-      .ac-empty {
-        opacity: 0.7;
-      }
-      .ac-mono {
-        font-family: ui-monospace, monospace;
-        font-size: 0.85em;
+      .add select { width: 100%; }
+      @media (max-width: 48rem) {
+        .add { grid-template-columns: 1fr; }
       }
     `,
   ],

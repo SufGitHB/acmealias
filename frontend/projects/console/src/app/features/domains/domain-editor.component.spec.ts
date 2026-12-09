@@ -1,10 +1,7 @@
 import { TestBed } from '@angular/core/testing';
-import { ApiService } from '@acme/shared';
-import { provideHttpClient } from '@angular/common/http';
+import { ApiService, DIALOG_DATA, DialogRef } from '@acme/shared';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideNoopAnimations } from '@angular/platform-browser/animations';
-import { provideNzIconsTesting } from 'ng-zorro-antd/icon/testing';
-import { NZ_MODAL_DATA, NzModalRef } from 'ng-zorro-antd/modal';
 import { DomainEditorComponent } from './domain-editor.component';
 
 describe('DomainEditorComponent', () => {
@@ -16,13 +13,11 @@ describe('DomainEditorComponent', () => {
     await TestBed.configureTestingModule({
       imports: [DomainEditorComponent],
       providers: [
-        provideHttpClient(),
+        provideHttpClient(withXhr()),
         provideHttpClientTesting(),
-        provideNoopAnimations(),
-        provideNzIconsTesting(),
-        { provide: NZ_MODAL_DATA, useValue: { projectId: '00000000-0000-7000-8000-000000000007' } },
+        { provide: DIALOG_DATA, useValue: { projectId: '00000000-0000-7000-8000-000000000007' } },
         {
-          provide: NzModalRef,
+          provide: DialogRef,
           useValue: { close: (v?: boolean) => closed.push(v) },
         },
       ],
@@ -46,7 +41,7 @@ describe('DomainEditorComponent', () => {
     expect(html).not.toContain('aliasLabel');
     expect(html).not.toContain('Alias label');
     // One text field. (The include-wildcard checkbox is an input too, hence the selector.)
-    expect(fixture.nativeElement.querySelectorAll('input[nz-input]').length).toBe(1);
+    expect(fixture.nativeElement.querySelectorAll('input:not([type="checkbox"])').length).toBe(1);
 
     fixture.componentInstance.name = ' shop.example.com ';
     fixture.componentInstance.submit();
@@ -96,7 +91,7 @@ describe('DomainEditorComponent', () => {
 
   it('offers the wildcard control unticked, naming the wildcard it would add', () => {
     const fixture = withName('example.com');
-    expect(fixture.componentInstance.includeWildcard).toBeFalse();
+    expect(fixture.componentInstance.includeWildcard).toBe(false);
     expect(fixture.componentInstance.wildcardLabel()).toBe(
       'Also add the wildcard *.example.com',
     );
@@ -110,8 +105,8 @@ describe('DomainEditorComponent', () => {
     const c = fixture.componentInstance;
     c.onName('*.shop.example.com');
     expect(c.name).toBe('shop.example.com');
-    expect(c.includeWildcard).toBeTrue();
-    expect(c.absorbed()).toBeTrue();
+    expect(c.includeWildcard).toBe(true);
+    expect(c.absorbed()).toBe(true);
     expect(c.wildcardLabel()).toBe('Also add the wildcard *.shop.example.com');
   });
 
@@ -176,7 +171,7 @@ describe('DomainEditorComponent', () => {
     );
 
     expect(closed).toEqual([]);
-    expect(fixture.componentInstance.done()).toBeFalse();
+    expect(fixture.componentInstance.done()).toBe(false);
     expect(fixture.componentInstance.serverError()).toContain('*.co.uk');
   });
 });

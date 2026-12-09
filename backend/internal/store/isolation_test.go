@@ -266,7 +266,7 @@ func TestIntegrationAnotherAccountsObjectIsNotFound(t *testing.T) {
 	})
 
 	t.Run("count", func(t *testing.T) {
-		_, total, err := ListProjectsACL(ctx, db, mine, ACL{All: true}, "", 10, 0)
+		_, total, err := ListProjectsACL(ctx, db, mine, ACL{All: true}, "", ProjectsBySlug, 10, 0)
 		if err != nil {
 			t.Fatal(err)
 		}

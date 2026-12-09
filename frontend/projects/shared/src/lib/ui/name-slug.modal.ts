@@ -1,9 +1,7 @@
-import { Component, inject, signal } from "@angular/core";
+import { Component, inject, signal, ChangeDetectionStrategy } from "@angular/core";
 import { FormsModule } from "@angular/forms";
-import { NzButtonModule } from "ng-zorro-antd/button";
-import { NzFormModule } from "ng-zorro-antd/form";
-import { NzInputModule } from "ng-zorro-antd/input";
-import { NZ_MODAL_DATA, NzModalRef, NzModalService } from "ng-zorro-antd/modal";
+import { DIALOG_DATA, DialogRef, Dialogs } from "../../kit/dialog";
+import { Field } from "../../kit/field";
 import { ApiService, apiErrorMessage } from "../core/api.service";
 
 export interface NameSlugData {
@@ -92,74 +90,51 @@ export class DerivedSlug {
  */
 @Component({
   selector: "app-name-slug-modal",
-  imports: [FormsModule, NzButtonModule, NzFormModule, NzInputModule],
+  imports: [FormsModule, Field],
   template: `
-    <form nz-form nzLayout="vertical" class="ac-modal-form" (ngSubmit)="save()">
-      <nz-form-item>
-        <nz-form-label nzRequired>Name</nz-form-label>
-        <nz-form-control>
-          <input
-            nz-input
-            name="name"
-            [ngModel]="pair.name"
-            (ngModelChange)="pair.setName($event)"
-            required
-            autocomplete="off"
-          />
-        </nz-form-control>
-      </nz-form-item>
+    <form class="kit-form" (ngSubmit)="save()">
+      <app-field label="Name">
+        <input name="name" [ngModel]="pair.name" (ngModelChange)="pair.setName($event)" required autocomplete="off" />
+      </app-field>
 
-      <nz-form-item>
-        <nz-form-label nzRequired>Slug</nz-form-label>
-        <nz-form-control
-          [nzExtra]="data.slugHint ?? 'Lower case, digits and hyphens.'"
-        >
-          <input
-            nz-input
-            name="slug"
-            [ngModel]="pair.slug"
-            (ngModelChange)="pair.setSlug($event)"
-            required
-            pattern="[a-z0-9-]+"
-            autocomplete="off"
-          />
-        </nz-form-control>
-      </nz-form-item>
+      <!-- The service's refusal (a slug already taken, say) is shown on the slug field. -->
+      <app-field label="Slug" [hint]="data.slugHint ?? 'Lower case, digits and hyphens.'" [error]="error()">
+        <input
+          name="slug"
+          class="kit-mono"
+          [ngModel]="pair.slug"
+          (ngModelChange)="pair.setSlug($event)"
+          required
+          pattern="[a-z0-9-]+"
+          autocomplete="off"
+        />
+      </app-field>
 
-      @if (error(); as msg) {
-        <p class="ac-error">{{ msg }}</p>
-      }
-
-      <!-- Submit lives in the form so Enter works; the modal's own footer is switched off. -->
-      <div class="actions">
-        <button nz-button type="button" (click)="ref.close()">Cancel</button>
-        <button
-          nz-button
-          nzType="primary"
-          type="submit"
-          [nzLoading]="saving()"
-          [disabled]="!pair.complete"
-        >
-          Create
+      <!-- Submit lives in the form so Enter works. -->
+      <footer class="kit-dialog-foot">
+        <button type="button" (click)="ref.close()">Cancel</button>
+        <button class="primary" type="submit" [disabled]="!pair.complete || saving()">
+          {{ saving() ? "Creating…" : "Create" }}
         </button>
-      </div>
+      </footer>
     </form>
   `,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     `
-      .actions {
-        display: flex;
-        justify-content: flex-end;
-        gap: 0.5rem;
-        margin-top: 1.5rem;
+      .kit-form {
+        max-width: none;
+      }
+      .kit-dialog-foot {
+        margin-top: var(--space-2);
       }
     `,
   ],
 })
 export class NameSlugModalComponent {
   private readonly api = inject(ApiService);
-  readonly ref = inject(NzModalRef<NameSlugModalComponent, unknown>);
-  readonly data = inject<NameSlugData>(NZ_MODAL_DATA);
+  readonly ref = inject(DialogRef<unknown>);
+  readonly data = inject(DIALOG_DATA) as NameSlugData;
 
   readonly saving = signal(false);
   readonly error = signal<string | null>(null);
@@ -187,16 +162,6 @@ export class NameSlugModalComponent {
  * The generic is on the RETURN, not on `create`: ng-zorro's second type parameter is the type of
  * `nzData`, and the created object only ever comes back through `afterClose`.
  */
-export function openNameSlugModal<T>(
-  modal: NzModalService,
-  title: string,
-  data: NameSlugData,
-): NzModalRef<NameSlugModalComponent, T | undefined> {
-  return modal.create<NameSlugModalComponent, NameSlugData>({
-    nzTitle: title,
-    nzContent: NameSlugModalComponent,
-    nzData: data,
-    nzFooter: null,
-    nzWidth: 420,
-  }) as NzModalRef<NameSlugModalComponent, T | undefined>;
+export function openNameSlugModal<T>(dialogs: Dialogs, title: string, data: NameSlugData): DialogRef<T> {
+  return dialogs.open<NameSlugModalComponent, NameSlugData, T>(NameSlugModalComponent, { title, data, width: "28rem" });
 }

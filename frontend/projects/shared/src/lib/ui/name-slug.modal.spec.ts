@@ -1,9 +1,9 @@
 import { TestBed } from "@angular/core/testing";
-import { provideHttpClient } from "@angular/common/http";
+import { provideHttpClient, withXhr } from "@angular/common/http";
 import { provideHttpClientTesting } from "@angular/common/http/testing";
-import { provideNoopAnimations } from "@angular/platform-browser/animations";
-import { provideNzIconsTesting } from "ng-zorro-antd/icon/testing";
-import { NZ_MODAL_DATA, NzModalRef } from "ng-zorro-antd/modal";
+import { HttpTestingController } from "@angular/common/http/testing";
+import { DIALOG_DATA, DialogRef } from "../../kit/dialog";
+import { ApiService } from "../core/api.service";
 import { DerivedSlug, NameSlugModalComponent, slugify } from "./name-slug.modal";
 
 describe("slugify", () => {
@@ -76,24 +76,53 @@ describe("DerivedSlug", () => {
 });
 
 describe("NameSlugModalComponent", () => {
-  function build(): NameSlugModalComponent {
+  const close = vi.fn();
+  function build() {
+    close.mockReset();
     TestBed.configureTestingModule({
       imports: [NameSlugModalComponent],
       providers: [
-        provideHttpClient(),
+        provideHttpClient(withXhr()),
         provideHttpClientTesting(),
-        provideNoopAnimations(),
-        provideNzIconsTesting(),
-        { provide: NZ_MODAL_DATA, useValue: { path: "/projects" } },
-        { provide: NzModalRef, useValue: { close: () => undefined } },
+        { provide: DIALOG_DATA, useValue: { path: "/projects" } },
+        { provide: DialogRef, useValue: { close } },
       ],
     });
-    return TestBed.createComponent(NameSlugModalComponent).componentInstance;
+    TestBed.inject(ApiService).setAccount("acc-1");
+    const fixture = TestBed.createComponent(NameSlugModalComponent);
+    fixture.detectChanges();
+    return fixture;
   }
 
   it("carries the derived pair, so the dialog gets the rule rather than a copy of it", () => {
-    const c = build();
+    const c = build().componentInstance;
     c.pair.setName("ACME Shop");
     expect(c.pair.slug).toBe("acme-shop");
+  });
+
+  it("closes with what the service created", () => {
+    const c = build().componentInstance;
+    c.pair.setName("ACME Shop");
+    c.save();
+    const req = TestBed.inject(HttpTestingController).expectOne((r) => r.url.endsWith("/projects"));
+    expect(req.request.body).toEqual({ slug: "acme-shop", name: "ACME Shop" });
+    req.flush({ id: 1, slug: "acme-shop" });
+    expect(close).toHaveBeenCalledWith({ id: 1, slug: "acme-shop" });
+  });
+
+  it("shows the service's refusal on the slug field and stays open", async () => {
+    const fixture = build();
+    const c = fixture.componentInstance;
+    c.pair.setName("ACME Shop");
+    c.save();
+    TestBed.inject(HttpTestingController)
+      .expectOne((r) => r.url.endsWith("/projects"))
+      .flush({ error: "slug already taken" }, { status: 409, statusText: "Conflict" });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(close).not.toHaveBeenCalled();
+    const slug: HTMLInputElement = fixture.nativeElement.querySelector('input[name="slug"]');
+    expect(slug.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById(slug.getAttribute("aria-describedby")!)?.textContent).toContain("taken");
   });
 });

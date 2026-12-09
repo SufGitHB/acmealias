@@ -1,8 +1,6 @@
-import { Component, inject, signal } from '@angular/core';
-import { NZ_MODAL_DATA, NzModalRef, NzModalService } from 'ng-zorro-antd/modal';
-import { NzButtonModule } from 'ng-zorro-antd/button';
-import { NzIconModule } from 'ng-zorro-antd/icon';
-import { CAAStatus, Domain, RecordCheck } from '@acme/shared';
+import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
+import { CAAStatus, DIALOG_DATA, DialogRef, Dialogs, Domain, RecordCheck } from '@acme/shared';
+import { CopyButton } from '@acme/shared';
 
 /** What the CAA dot describes. `caa` is null until a check has answered for this domain. */
 export interface CaaHelpData {
@@ -26,7 +24,7 @@ export interface CaaHelpData {
  */
 @Component({
   selector: 'app-caa-help-modal',
-  imports: [NzButtonModule, NzIconModule],
+  imports: [CopyButton],
   template: `
     <p>{{ meaning() }}</p>
 
@@ -34,98 +32,47 @@ export interface CaaHelpData {
       <!-- Which tag is the offender is not something we can work out for somebody — a set can
            authorise us for plain issuance and not for wildcards — so show what is published and
            let them read it against the lines below. -->
-      <p class="label">What the CAA set names now</p>
-      <code class="ac-mono block found">{{ data.caa?.found }}</code>
+      <p class="kit-hint label">Published now</p>
+      <code class="kit-code found">{{ data.caa?.found }}</code>
     }
 
     @if (lines(); as ls) {
-      @if (data.caa?.status === 'blocking') {
-        <p class="label">Add these to the CAA record set{{ at() }}</p>
-      } @else {
-        <p class="label">The entries we look for{{ at() }}</p>
-      }
+      <p class="kit-hint label">{{ data.caa?.status === 'blocking' ? 'Add to the CAA set' : 'Entries we look for' }}{{ at() }}</p>
       @for (line of ls; track line) {
-        <div class="copyable">
-          <code class="ac-mono block">{{ line }}</code>
-          <button nz-button nzType="text" (click)="copy(line)" aria-label="Copy record">
-            <span nz-icon [nzType]="copied() === line ? 'check' : 'copy'"></span>
-            {{ copied() === line ? 'Copied' : 'Copy' }}
-          </button>
-        </div>
+        <div class="kit-code"><span>{{ line }}</span><app-copy-button [value]="line" label="Copy entry" /></div>
       }
-      @if (copyProblem(); as msg) {
-        <p class="ac-hint">{{ msg }}</p>
-      }
-      @if (!name()) {
-        <p class="ac-hint">
-          They belong at this domain’s registrable name — <code class="ac-mono">example.com</code>
-          for <code class="ac-mono">shop.example.com</code> — which is where CAA is read from for
-          every host beneath it.
-        </p>
-      }
-      <p>
-        Leave the entries already there alone: CAA is a list, and adding an issuer authorises one
-        more without withdrawing the rest.
-      </p>
-      <p class="ac-hint">
-        <!-- issue alone is not the fix. A present issuewild governs WILDCARD issuance instead of
-             issue, so a set naming us for issue and somebody else for issuewild blocks us for
-             exactly the case this service exists for — and somebody who added only the issue line
-             would have added a line that was already there and stayed blocked (G7). -->
-        Both tags are needed. A published <code class="ac-mono">issuewild</code> governs wildcard
-        issuance <em>instead of</em> <code class="ac-mono">issue</code>, so authorising us for one
-        and not the other leaves half of it refused.
-      </p>
+      <!-- issue alone is not the fix. A present issuewild governs WILDCARD issuance instead of
+           issue, so a set naming us for issue and somebody else for issuewild blocks us for
+           exactly the case this service exists for — and somebody who added only the issue line
+           would have added a line that was already there and stayed blocked (G7). The owner-name
+           note, the "leave the others alone" note and this one are one list now. -->
+      <ul class="kit-hint notes">
+        @if (!name()) {
+          <li>They belong at the registrable name (<code>example.com</code> for <code>shop.example.com</code>).</li>
+        }
+        <li>Keep the existing entries: adding an issuer withdraws none.</li>
+        <li>Both tags: a published <code>issuewild</code> governs wildcards <em>instead of</em>&ngsp;<code>issue</code>.</li>
+      </ul>
     } @else {
-      <p class="ac-hint">No issuer is configured on this deployment, so we cannot name one here.</p>
+      <p class="kit-hint">No issuer is configured on this deployment, so we cannot name one here.</p>
     }
 
-    <div class="actions">
-      <button nz-button nzType="primary" (click)="ref.close()">Close</button>
-    </div>
+    <footer class="kit-dialog-foot">
+      <button type="button" class="primary" (click)="ref.close()">Close</button>
+    </footer>
   `,
-  styles: [
-    `
-      p {
-        margin: 0 0 0.75rem;
-      }
-      .label {
-        margin-bottom: 0.25rem;
-        color: var(--ac-muted);
-        font-size: 0.8125rem;
-      }
-      .block {
-        display: block;
-        margin-bottom: 0.75rem;
-        padding: 0.75rem;
-        background: var(--ac-ground);
-        border: 1px solid var(--ac-line);
-        border-radius: 4px;
-      }
-      .copyable {
-        display: flex;
-        align-items: flex-start;
-        gap: 0.5rem;
-      }
-      .copyable .block {
-        flex: 1;
-      }
-      .found {
-        color: var(--ac-error);
-      }
-      .actions {
-        display: flex;
-        justify-content: flex-end;
-      }
-    `,
-  ],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  styles: `
+    p { margin: 0 0 var(--space-3); }
+    .label { margin-bottom: var(--space-1); }
+    .kit-code { margin-bottom: var(--space-2); }
+    .found { color: var(--tone-bad); }
+    .notes { margin: var(--space-3) 0 0; padding-left: var(--space-5); }
+  `,
 })
 export class CaaHelpModalComponent {
-  readonly ref = inject(NzModalRef<CaaHelpModalComponent, void>);
-  readonly data = inject<CaaHelpData>(NZ_MODAL_DATA);
-
-  readonly copied = signal<string | null>(null);
-  readonly copyProblem = signal<string | null>(null);
+  readonly ref = inject(DialogRef<void>);
+  readonly data = inject(DIALOG_DATA) as CaaHelpData;
 
   /**
    * The registrable name these entries belong at, when we have been told it.
@@ -160,40 +107,27 @@ export class CaaHelpModalComponent {
     return rdata.map((r) => (n ? `${n}. IN CAA ${r}` : `IN CAA ${r}`));
   }
 
-  /** The clipboard, with the only fallback there is left: the text is on screen to select. */
-  copy(text: string): void {
-    navigator.clipboard?.writeText(text).then(
-      () => {
-        this.copied.set(text);
-        this.copyProblem.set(null);
-      },
-      () => this.copyProblem.set('The browser refused clipboard access — select the entry above and copy it by hand.'),
-    );
-  }
-
   meaning(): string {
     switch (this.data.caa?.status) {
       case 'correct':
-        return 'A CAA record set exists at this name and names our issuer. Nothing to do.';
+        return 'The CAA set names our issuer. Nothing to do.';
       case 'not-published':
-        return 'No CAA record is published, which is the default state of the internet: any authority may issue for this name. Nothing to do — this is not something you need to add.';
+        return 'No CAA record, so any authority may issue. Nothing to do; you need not add one.';
       case 'blocking':
-        return 'A CAA record set exists at this name and does not name our issuer, so issuance is refused however the delegation is set up. This is a CAA change, not a delegation one.';
+        return 'The CAA set does not name our issuer, so issuance is refused whatever the delegation. Fix it in CAA, not in the CNAME.';
       case 'undetermined':
-        return 'The CAA lookup failed — on our side or on the resolver’s. This is not a finding about your DNS.';
+        return 'The lookup failed on our side or the resolver’s. Not a finding about your DNS.';
       default:
-        return 'We have not checked CAA for this name.';
+        return 'Not checked yet.';
     }
   }
 }
 
 /** Opens the explanation. It returns nothing: every fix it describes happens elsewhere. */
-export function openCaaHelpModal(modal: NzModalService, data: CaaHelpData) {
-  return modal.create<CaaHelpModalComponent, CaaHelpData>({
-    nzTitle: `CAA for “${data.domain.name}”`,
-    nzContent: CaaHelpModalComponent,
-    nzData: data,
-    nzFooter: null,
-    nzWidth: 640,
+export function openCaaHelpModal(dialogs: Dialogs, data: CaaHelpData): DialogRef<void> {
+  return dialogs.open<CaaHelpModalComponent, CaaHelpData, void>(CaaHelpModalComponent, {
+    title: `CAA for “${data.domain.name}”`,
+    data,
+    width: '40rem',
   });
 }

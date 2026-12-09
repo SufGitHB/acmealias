@@ -6,11 +6,7 @@ import {
   signal,
 } from "@angular/core";
 import { ActivatedRoute, Router } from "@angular/router";
-import { NzAlertModule } from "ng-zorro-antd/alert";
-import { NzButtonModule } from "ng-zorro-antd/button";
-import { NzCardModule } from "ng-zorro-antd/card";
-import { NzIconModule } from "ng-zorro-antd/icon";
-import { apiErrorMessage } from "@acme/shared";
+import { apiErrorMessage, Icon } from "@acme/shared";
 import { AccountsService } from "../accounts/accounts.service";
 import { InvitationsService } from "./invitations.service";
 import { InvitationOffer } from "./invitations.models";
@@ -41,65 +37,45 @@ import { InvitationOffer } from "./invitations.models";
 @Component({
   selector: "app-accept-invitation",
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [NzAlertModule, NzButtonModule, NzCardModule, NzIconModule],
+  imports: [Icon],
   template: `
-    <div class="ac-invite">
+    <div class="invite">
       @if (loading()) {
-        <p class="ac-hint">Looking up this invitation…</p>
+        <p class="kit-hint">Looking up this invitation…</p>
       } @else {
         @if (offer(); as o) {
-          <nz-card>
+          <section class="kit-card">
+            <app-icon name="mail" class="mark" />
             <h1>Join {{ o.account }}?</h1>
-            <p class="ac-lead">
-              You have been invited to join <strong>{{ o.account }}</strong> as
-              <strong>{{ o.email }}</strong
-              >.
-            </p>
+            <p>Invited as <strong>{{ o.email }}</strong>.</p>
             <!--
-            Said before they click, not after they are confused. Joining and being given a role are
-            two steps, and somebody who accepts and then finds an account they cannot do anything
-            in has met a bug as far as they are concerned.
-          -->
-            <p class="ac-hint">
-              Accepting puts you in the account. An administrator there decides
-              what you can do and assigns you a role — until they do, you will
-              see the account but nothing inside it.
-            </p>
-            <div class="ac-actions">
-              <button
-                nz-button
-                nzType="primary"
-                [nzLoading]="busy()"
-                (click)="accept()"
-              >
-                <span nz-icon nzType="check"></span>
-                Join {{ o.account }}
+              Said before they click, not after they are confused. Joining and being given a role
+              are two steps, and somebody who accepts and then finds an account they cannot do
+              anything in has met a bug as far as they are concerned.
+            -->
+            <p class="kit-hint">An administrator there gives you a role; until then you see nothing inside.</p>
+            <div class="kit-actions">
+              <button type="button" class="primary" [disabled]="busy()" (click)="accept()">
+                <app-icon name="check" />{{ busy() ? "Joining…" : "Join " + o.account }}
               </button>
-              <button nz-button [disabled]="busy()" (click)="decline()">
-                Decline
-              </button>
+              <button type="button" [disabled]="busy()" (click)="decline()">Decline</button>
             </div>
-            <p class="ac-hint expiry">
-              This invitation lapses on {{ expiry(o) }} if you do nothing.
-            </p>
-          </nz-card>
+            <p class="kit-hint expiry">Lapses on {{ expiry(o) }}.</p>
+          </section>
         } @else {
           @if (error(); as e) {
             <!--
-          One message for every reason a token does not work — unknown, expired, revoked, already
-          answered. The service answers them all alike on purpose, so this screen cannot
-          distinguish them and must not pretend to.
-        -->
-            <nz-alert
-              nzType="warning"
-              nzMessage="This invitation cannot be used"
-              [nzDescription]="e"
-            />
-            <div class="ac-actions">
-              <button nz-button (click)="goToAccounts()">
-                Go to your accounts
-              </button>
-            </div>
+              One message for every reason a token does not work — unknown, expired, revoked,
+              already answered. The service answers them all alike on purpose, so this screen
+              cannot distinguish them and must not pretend to.
+            -->
+            <section class="kit-card">
+              <h1>This invitation cannot be used</h1>
+              <p class="kit-msg warn">{{ e }}</p>
+              <div class="kit-actions">
+                <button type="button" (click)="goToAccounts()">Go to your accounts</button>
+              </div>
+            </section>
           }
         }
       }
@@ -107,27 +83,23 @@ import { InvitationOffer } from "./invitations.models";
   `,
   styles: [
     `
-      .ac-invite {
-        max-width: 34rem;
-        margin: 4rem auto;
+      .invite {
+        max-width: 32rem;
+        margin: var(--space-7) auto;
+      }
+      .mark {
+        font-size: 1.5rem;
+        color: var(--tone-info);
       }
       h1 {
-        margin-block-end: 0.5rem;
+        margin: var(--space-2) 0;
+        font-size: 1.5rem;
       }
-      .ac-lead {
-        margin-block-end: 0.75rem;
-      }
-      .ac-hint {
-        opacity: 0.7;
-      }
-      .ac-actions {
-        margin-block-start: 1.25rem;
-        display: flex;
-        gap: 0.5rem;
+      .kit-actions {
+        margin-top: var(--space-4);
       }
       .expiry {
-        margin-block-start: 1rem;
-        font-size: 0.9em;
+        margin: var(--space-3) 0 0;
       }
     `,
   ],
@@ -159,8 +131,7 @@ export class AcceptInvitationComponent implements OnInit {
     if (!this.token) {
       this.loading.set(false);
       this.error.set(
-        "This link carries no invitation. Open the link from the message you were sent, or sign in " +
-          "and look for the invitation on your accounts page.",
+        "This link carries no invitation. Open the link from your message, or look on your accounts page.",
       );
       return;
     }

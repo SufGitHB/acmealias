@@ -115,7 +115,7 @@ func TestIntegrationListProjectsACLCountsWhatIsInThem(t *testing.T) {
 	seed("acme-empty", 0, nil)
 
 	all := ACL{All: true}
-	got, total, err := ListProjectsACL(ctx, db, sc, all, "", 50, 0)
+	got, total, err := ListProjectsACL(ctx, db, sc, all, "", ProjectsBySlug, 50, 0)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -131,8 +131,35 @@ func TestIntegrationListProjectsACLCountsWhatIsInThem(t *testing.T) {
 			got[1].Slug, got[1].NodeCount, got[1].DomainCount)
 	}
 
+	// Every domain starts never-seen, so both of acme-shop's are waiting. Then
+	// one is seen (stops waiting), and the other is seen and then missed on a
+	// later look (not resolving: waiting again). The empty project waits on
+	// nothing — zero, not absent.
+	if got[0].DomainsWaiting != 0 || got[1].DomainsWaiting != 2 {
+		t.Errorf("waiting = %d and %d, want 0 for the empty project and 2 for two never-seen domains",
+			got[0].DomainsWaiting, got[1].DomainsWaiting)
+	}
+	stamp := func(name, sql string) {
+		t.Helper()
+		if err := sc.Run(ctx, db, func(tx *gorm.DB) error {
+			return tx.Exec(`update domains set `+sql+` where name = ?`, name).Error
+		}); err != nil {
+			t.Fatalf("stamp %s: %v", name, err)
+		}
+	}
+	stamp("shop.example", `last_checked_at = now(), last_success_at = now()`)
+	stamp("*.shop.example", `last_success_at = now() - interval '1 hour', last_checked_at = now()`)
+	got, _, err = ListProjectsACL(ctx, db, sc, all, "", ProjectsBySlug, 50, 0)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if got[1].DomainsWaiting != 1 {
+		t.Errorf("waiting = %d, want 1: the seen domain stops waiting, the not-resolving one does not",
+			got[1].DomainsWaiting)
+	}
+
 	before := countStatements(t, db, func(tx *gorm.DB) {
-		if _, _, err := ListProjectsACL(ctx, tx, sc, all, "", 50, 0); err != nil {
+		if _, _, err := ListProjectsACL(ctx, tx, sc, all, "", ProjectsBySlug, 50, 0); err != nil {
 			t.Fatalf("list: %v", err)
 		}
 	})
@@ -140,7 +167,7 @@ func TestIntegrationListProjectsACLCountsWhatIsInThem(t *testing.T) {
 		seed(fmt.Sprintf("filler-%d", i), 1, []string{fmt.Sprintf("f%d.example", i)})
 	}
 	after := countStatements(t, db, func(tx *gorm.DB) {
-		if _, _, err := ListProjectsACL(ctx, tx, sc, all, "", 50, 0); err != nil {
+		if _, _, err := ListProjectsACL(ctx, tx, sc, all, "", ProjectsBySlug, 50, 0); err != nil {
 			t.Fatalf("list: %v", err)
 		}
 	})
@@ -148,6 +175,76 @@ func TestIntegrationListProjectsACLCountsWhatIsInThem(t *testing.T) {
 		t.Errorf("listing issued %d statements for 7 projects and %d for 2 — the counts are being "+
 			"fetched per row, which is the shape that looks fine in development and falls over "+
 			"on the account with forty", after, before)
+	}
+}
+
+// TestIntegrationListProjectsByAttention is the projects screen's default order:
+// a project with a waiting domain or with no node comes before a healthy one,
+// across pages — which is why the database sorts and not the console. Within
+// each group the order stays by slug.
+func TestIntegrationListProjectsByAttention(t *testing.T) {
+	db, sc := scopedDB(t)
+	ctx := context.Background()
+
+	project := func(slug string, nodes int, domain string, seen bool) {
+		t.Helper()
+		p := &model.Project{Slug: slug, Name: slug}
+		if err := CreateProject(ctx, db, sc, p); err != nil {
+			t.Fatalf("create project %s: %v", slug, err)
+		}
+		for i := 0; i < nodes; i++ {
+			ipv4 := fmt.Sprintf("203.0.113.%d", 10+i)
+			if err := CreateLBNode(ctx, db, sc, &model.LBNode{ProjectID: p.ID, Label: fmt.Sprintf("n%d", i), IPv4: &ipv4}); err != nil {
+				t.Fatalf("create node: %v", err)
+			}
+		}
+		if domain == "" {
+			return
+		}
+		alias := &model.Alias{ProjectID: p.ID, ChallengeFQDN: "_acme-challenge." + domain, Label: slug + "-alias"}
+		if err := CreateAlias(ctx, db, sc, alias); err != nil {
+			t.Fatalf("create alias: %v", err)
+		}
+		if err := CreateDomain(ctx, db, sc, &model.Domain{ProjectID: p.ID, AliasID: alias.ID, Name: domain}); err != nil {
+			t.Fatalf("create domain: %v", err)
+		}
+		if seen {
+			if err := sc.Run(ctx, db, func(tx *gorm.DB) error {
+				return tx.Exec(`update domains set last_checked_at = now(), last_success_at = now() where name = ?`, domain).Error
+			}); err != nil {
+				t.Fatalf("stamp: %v", err)
+			}
+		}
+	}
+	project("a-healthy", 1, "a.example", true)
+	project("b-waiting", 1, "b.example", false)
+	project("c-healthy", 2, "c.example", true)
+	project("d-no-nodes", 0, "d.example", true)
+
+	slugs := func(order ProjectOrder, limit, offset int) []string {
+		t.Helper()
+		got, total, err := ListProjectsACL(ctx, db, sc, ACL{All: true}, "", order, limit, offset)
+		if err != nil {
+			t.Fatalf("list: %v", err)
+		}
+		if total != 4 {
+			t.Fatalf("total = %d, want 4", total)
+		}
+		out := make([]string, 0, len(got))
+		for _, p := range got {
+			out = append(out, p.Slug)
+		}
+		return out
+	}
+	if got := fmt.Sprint(slugs(ProjectsBySlug, 50, 0)); got != "[a-healthy b-waiting c-healthy d-no-nodes]" {
+		t.Errorf("by slug = %s", got)
+	}
+	if got := fmt.Sprint(slugs(ProjectsByAttention, 50, 0)); got != "[b-waiting d-no-nodes a-healthy c-healthy]" {
+		t.Errorf("by attention = %s, want the waiting and the node-less project first", got)
+	}
+	// The page boundary falls inside the order, not inside one page's sort.
+	if got := fmt.Sprint(slugs(ProjectsByAttention, 2, 2)); got != "[a-healthy c-healthy]" {
+		t.Errorf("page two by attention = %s", got)
 	}
 }
 

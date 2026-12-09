@@ -1,9 +1,8 @@
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withXhr } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideNoopAnimations } from '@angular/platform-browser/animations';
-import { Account, SessionService } from '@acme/shared';
+import { Account, type Me, SessionService, Theme } from '@acme/shared';
 import { AppComponent } from './app.component';
 import { AccountsService } from './features/accounts/accounts.service';
 
@@ -29,7 +28,7 @@ function account(over: Partial<Account>): Account {
  * these tests should be asserting against. The one test about the balance warning passes true,
  * because a warning about running out of credit is only a fact where credit runs out.
  */
-function signedIn(monetized = false): void {
+function signedIn(monetized = false, staff: Partial<Me> = {}): void {
   TestBed.inject(SessionService).me.set({
     subject: 'idp|1',
     displayName: 'Reader',
@@ -38,6 +37,7 @@ function signedIn(monetized = false): void {
     permissions: [],
     monetized,
     selectedAccountId: 'acct-1',
+    ...staff,
   });
 }
 
@@ -47,11 +47,8 @@ describe('AppComponent', () => {
       imports: [AppComponent],
       providers: [
         provideRouter([{ path: 'accounts', children: [] }]),
-        provideHttpClient(),
+        provideHttpClient(withXhr()),
         provideHttpClientTesting(),
-        // The expiry prompt is an nz-modal, and ng-zorro's overlays carry animation metadata:
-        // without an animations provider Angular refuses to render them (NG05105).
-        provideNoopAnimations(),
       ],
     }).compileComponents();
   });
@@ -85,18 +82,17 @@ describe('AppComponent', () => {
     const fixture = TestBed.createComponent(AppComponent);
     fixture.detectChanges();
     const brand: HTMLAnchorElement = fixture.nativeElement.querySelector('a.brand');
-    expect(brand).withContext('the bar has no brand link at all').toBeTruthy();
+    expect(brand, 'the bar has no brand link at all').toBeTruthy();
     expect(brand.getAttribute('href')).toBe('/accounts');
   });
 
-  it('names the remedy once in a personal account', () => {
-    // Not Projects with three disabled entries beside it: navigation is the map of the product,
-    // and `Upgrade` is the positive form of everything a personal account is missing (C11).
+  it('lists the same places in a personal account, with no entry for team accounts', () => {
+    // Adding a team account is the switcher's job; the sidebar is the map of this account.
     signedIn();
     TestBed.inject(AccountsService).accounts.set([account({ kind: 'personal', credits: 0 })]);
     const fixture = TestBed.createComponent(AppComponent);
     fixture.detectChanges();
-    expect(fixture.componentInstance.nav().map((i) => i.label)).toEqual(['Projects', 'Upgrade']);
+    expect(fixture.componentInstance.nav().map((i) => i.label)).toEqual(['Projects', 'Audit', 'Settings']);
   });
 
   it('offers the account screens in a team account', () => {
@@ -116,10 +112,11 @@ describe('AppComponent', () => {
     accounts.accounts.set([account({ kind: 'personal' })]);
     const fixture = TestBed.createComponent(AppComponent);
     fixture.detectChanges();
-    expect(fixture.componentInstance.nav().map((i) => i.label)).toContain('Upgrade');
+    const first = fixture.componentInstance.nav();
 
     accounts.accounts.set([account({ kind: 'team' })]);
     fixture.detectChanges();
+    expect(fixture.componentInstance.nav()).not.toBe(first);
     expect(fixture.componentInstance.nav().map((i) => i.label)).toEqual(['Projects', 'Audit', 'Settings']);
   });
 
@@ -160,8 +157,55 @@ describe('AppComponent', () => {
     TestBed.inject(SessionService).expired.set(true);
     const fixture = TestBed.createComponent(AppComponent);
     fixture.detectChanges();
-    // The prompt is an nz-modal, and ng-zorro renders overlays into the CDK overlay container on
-    // document.body — not inside the component's own element.
+    // The prompt is a kit dialog, appended to document.body — not inside the component's element.
     expect(document.body.textContent).toContain('session has expired');
+    // And not dismissible: there is nothing to go back to, so it has no ×.
+    const dialog = [...document.querySelectorAll('dialog.kit-dialog')].find((d) => d.textContent!.includes('session has expired'));
+    expect(dialog?.querySelector('.kit-dialog-x')).toBeNull();
+  });
+
+  // admin-console, "A staff member is shown the way to the staff console": an item in the user menu
+  // leading to the address /me gave, in a new tab — and for everybody else no item at all, not a
+  // disabled one, so the staff console is not advertised to customers (staff-activity D5).
+  describe('the staff console item', () => {
+    function userMenu(): HTMLElement {
+      TestBed.inject(AccountsService).accounts.set([account({})]);
+      const fixture = TestBed.createComponent(AppComponent);
+      fixture.detectChanges();
+      const el: HTMLElement = fixture.nativeElement;
+      el.querySelector<HTMLButtonElement>('.user-menu button[aria-haspopup="menu"]')!.click();
+      fixture.detectChanges();
+      return el.querySelector<HTMLElement>('.user-menu [role="menu"]')!;
+    }
+
+    it('is in the user menu for staff, opening the staff console in a new tab', () => {
+      signedIn(false, { staff: true, staffConsoleUrl: 'http://admin.localhost' });
+      const link = [...userMenu().querySelectorAll<HTMLAnchorElement>('a[role="menuitem"]')].find((a) => a.textContent?.includes('Staff console'));
+      expect(link).toBeDefined();
+      expect(link!.getAttribute('href')).toBe('http://admin.localhost');
+      expect(link!.getAttribute('target')).toBe('_blank');
+      expect(link!.getAttribute('rel')).toBe('noopener');
+    });
+
+    it('offers the other theme as one item, and switches to it', () => {
+      signedIn(false, { staff: false, staffConsoleUrl: null });
+      const theme = TestBed.inject(Theme);
+      theme.set('light');
+      const menu = userMenu();
+      expect(menu.querySelector('[role="menuitemradio"]')).toBeNull();
+      const item = [...menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')].find((b) => b.textContent?.includes('Dark mode'));
+      expect(item).toBeDefined();
+      expect(menu.textContent).not.toContain('Light mode');
+      item!.click();
+      expect(theme.mode()).toBe('dark');
+      theme.set('system');
+    });
+
+    it('is absent, not disabled, for somebody who is not staff', () => {
+      signedIn(false, { staff: false, staffConsoleUrl: null });
+      const menu = userMenu();
+      expect(menu.textContent).not.toContain('Staff console');
+      expect(menu.querySelector('[href*="admin"]')).toBeNull();
+    });
   });
 });

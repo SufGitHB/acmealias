@@ -1,11 +1,9 @@
-import { Component, inject, input, OnChanges, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, input, OnChanges, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { NzDatePickerModule } from 'ng-zorro-antd/date-picker';
-import { NzToolTipModule } from 'ng-zorro-antd/tooltip';
-import { ApiService, HelpHintComponent, apiErrorMessage } from '@acme/shared';
+import { ApiService, HelpHintComponent, Tooltip, apiErrorMessage } from '@acme/shared';
+import { DateRange } from '@acme/shared';
 import { Outcome, UsageBucket, UsageResponse } from './reporting.models';
-
 /**
  * Attempts over time for one project, by outcome.
  *
@@ -14,226 +12,120 @@ import { Outcome, UsageBucket, UsageResponse } from './reporting.models';
  * flex row with percentage heights. Each bar carries an aria-label naming its period and its
  * counts, so the series is readable without being seen.
  *
- * Two measures, one chart, never mixed — see `measureNote`. Switching the selector redraws the
- * same buckets with the other number; it does not refetch, because the response carries both.
+ * Two measures, one chart, never mixed — the help hint says how they differ (it used to be a line
+ * under the heading, prose on every visit for a distinction read once). Switching the selector
+ * redraws the same buckets with the other number; it does not refetch, because the response
+ * carries both.
  */
 @Component({
   selector: 'app-project-usage-panel',
-  imports: [DatePipe, FormsModule, HelpHintComponent, NzDatePickerModule, NzToolTipModule],
+  imports: [DatePipe, FormsModule, HelpHintComponent, Tooltip, DateRange],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="panel-head">
-      <h2>
-        Attempts over time
-        <app-help-hint
-          heading="Attempts over time"
-          [paragraphs]="[
-            'Every challenge this project asked us to answer, counted over time. A healthy project is quiet and periodic — a small cluster of attempts per certificate, roughly every sixty days, one per node that renews independently.',
-            'The shape is what to read rather than the numbers. A flat line where you expected a renewal means your client never asked us; a sudden dense run means something is retrying, which is worth catching before it meets a rate limit at the certificate authority.',
-            'Attempts are also what a team account is billed on, so this is the same count the bill is drawn from.'
-          ]"
-        />
-      </h2>
-    </div>
-
-    <p class="ac-hint measure-note">{{ measureNote() }}</p>
-
-    <div class="ac-filters">
-      <!--
-        The placeholders are SPELLED OUT rather than left to the locale, which is what put Chinese
-        in this control on a deployed console. ng-zorro's default locale is zh_CN and it is compiled
-        into the date-picker bundle; en_US is provided in app.config and reaches the control in
-        every test we can write, so the fallback should never be chosen — and it was. Naming the two
-        words costs nothing and removes the question, here and on the audit filter that already
-        named them.
-      -->
-      <nz-range-picker
-        name="range"
-        [(ngModel)]="range"
-        (ngModelChange)="load()"
-        [nzAllowClear]="false"
-        [nzPlaceHolder]="['From', 'To']"
-      />
-
-      <label class="pick">
-        Count
-        <select name="measure" [(ngModel)]="measure">
-          <option value="issuance">Issuance attempts</option>
-          <option value="challenge">Challenge attempts</option>
-        </select>
-      </label>
-
-      <label class="pick">
-        Bucket
-        <select name="bucket" [(ngModel)]="bucket" (ngModelChange)="load()">
-          <option value="day">Daily</option>
-          <option value="month">Monthly</option>
-        </select>
-      </label>
-    </div>
-
-    @if (error(); as msg) {
-      <p class="ac-error">{{ msg }}</p>
-    }
-
-    <!-- A separate block rather than an @else if: Angular allows the "as" alias only on a
-         primary @if. -->
-    @if (!error() && usage(); as u) {
-      @if (!u.recorded) {
-        <!-- Not a zero, and deliberately not drawn as one: nothing has been recorded for this
-             project, and history cannot be backfilled. -->
-        <p class="no-data">
-          No attempts have been recorded for this project yet.
-          <span class="ac-hint">
-            Recording starts when a load balancer first publishes a challenge here. Nothing before
-            that can be reconstructed, so this is not the same as “zero renewals”.
-          </span>
-        </p>
-      } @else {
-        <div class="chart" role="group" [attr.aria-label]="'Attempts per ' + bucket + ', by outcome'">
-          @for (b of u.buckets; track b.start) {
-            <div class="col">
-              <div
-                class="bar"
-                role="img"
-                [attr.aria-label]="barLabel(b)"
-                nz-tooltip
-                [nzTooltipTitle]="barLabel(b)"
-                [style.height.%]="heightPercent(b)"
-              >
-                @for (o of outcomes; track o) {
-                  @if (count(b, o); as n) {
-                    <span class="seg" [class]="'o-' + o" [style.flex]="n"></span>
-                  }
-                }
-              </div>
-              <div class="tick">{{ b.start | date: tickFormat() }}</div>
-            </div>
-          }
+    <section class="kit-card flush">
+      <header class="kit-section-head">
+        <div>
+          <h2>
+            Attempts over time
+            <app-help-hint
+              heading="Attempts over time"
+              [paragraphs]="[
+                'Every challenge this project asked us to answer, over time. A healthy project is quiet and periodic: a small cluster per certificate, roughly every sixty days.',
+                'Read the shape: a flat line where you expected a renewal means your client never asked us; a dense run means something is retrying.',
+                'Issuance: overlapping publications at one name count once (example.com + *.example.com is one). Challenge: every published TXT value (those two are two).',
+                'Not a count of certificates: those are finalized between your ACME client and the CA.',
+                'Recording starts with the first published challenge; earlier history cannot be rebuilt.'
+              ]"
+            />
+          </h2>
         </div>
+      </header>
 
-        <ul class="legend">
-          @for (o of outcomes; track o) {
-            <li><span class="swatch" [class]="'o-' + o"></span>{{ o }} — {{ totalFor(o) }}</li>
-          }
-        </ul>
-
-        <p class="ac-hint">
-          {{ total() }} {{ measure === 'issuance' ? 'issuance' : 'challenge' }} attempts in this
-          period. Neither figure is a count of certificates: the certificate is finalized between
-          the load balancer’s ACME client and the CA, which this service never sees.
-        </p>
+      <!-- The controls only once there is something to draw: a range and a measure over nothing
+           are choices that change nothing (review round 5). -->
+      @if (usage()?.recorded) {
+        <div class="kit-toolbar">
+          <app-date-range [(from)]="from" [(to)]="to" (changed)="load()" />
+          <div class="kit-seg" role="radiogroup" aria-label="Count">
+            <label><input type="radio" name="measure" value="issuance" [(ngModel)]="measure" /> Issuance</label>
+            <label><input type="radio" name="measure" value="challenge" [(ngModel)]="measure" /> Challenge</label>
+          </div>
+          <div class="kit-seg" role="radiogroup" aria-label="Bucket">
+            <label><input type="radio" name="bucket" value="day" [(ngModel)]="bucket" (ngModelChange)="load()" /> Daily</label>
+            <label><input type="radio" name="bucket" value="month" [(ngModel)]="bucket" (ngModelChange)="load()" /> Monthly</label>
+          </div>
+        </div>
       }
-    }
+
+      @if (error(); as msg) {
+        <p class="kit-msg bad">{{ msg }}</p>
+      }
+
+      @if (!error() && !usage()) {
+        <p class="kit-empty">Loading…</p>
+      }
+
+      <!-- A separate block rather than an @else if: Angular allows the "as" alias only on a
+           primary @if. -->
+      @if (!error() && usage(); as u) {
+        @if (!u.recorded) {
+          <!-- Not a zero, and deliberately not drawn as one: nothing has been recorded for this
+               project, and history cannot be backfilled (the help hint says so). One muted line,
+               like the interactions panel's empty state above. -->
+          <p class="kit-empty">No attempts yet.</p>
+        } @else {
+          <div class="body">
+            <div class="chart" role="group" [attr.aria-label]="'Attempts per ' + bucket + ', by outcome'">
+              @for (b of u.buckets; track b.start) {
+                <div class="col">
+                  <div class="bar" role="img" [attr.aria-label]="barLabel(b)" [appTooltip]="barLabel(b)" [style.height.%]="heightPercent(b)">
+                    @for (o of outcomes; track o) {
+                      @if (count(b, o); as n) {
+                        <span class="seg" [class]="'o-' + o" [style.flex]="n"></span>
+                      }
+                    }
+                  </div>
+                  <div class="tick">{{ b.start | date: tickFormat() }}</div>
+                </div>
+              }
+            </div>
+
+            <ul class="legend">
+              @for (o of outcomes; track o) {
+                <li><span class="swatch" [class]="'o-' + o"></span>{{ o }} <b>{{ totalFor(o) }}</b></li>
+              }
+            </ul>
+
+            <p class="kit-hint total">{{ total() }} {{ measure }} attempts</p>
+          </div>
+        }
+      }
+    </section>
   `,
-  styles: [
-    `
-      .panel-head h2 {
-        margin: 0;
-        font-size: 1.125rem;
-        font-weight: 500;
-      }
-      .measure-note {
-        margin: 0.25rem 0 0.75rem;
-        max-width: 60rem;
-      }
-      .pick {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        font-size: 0.8125rem;
-        white-space: nowrap;
-      }
-      .pick select {
-        padding: 0.25rem 0.5rem;
-        border: 1px solid rgba(0, 0, 0, 0.2);
-        border-radius: 2px;
-        background: inherit;
-        color: inherit;
-        font: inherit;
-      }
-      .chart {
-        display: flex;
-        align-items: flex-end;
-        gap: 2px;
-        height: 10rem;
-        padding-top: 0.5rem;
-        overflow-x: auto;
-      }
-      .col {
-        display: flex;
-        flex: 1 0 1.25rem;
-        flex-direction: column;
-        justify-content: flex-end;
-        height: 100%;
-        min-width: 1.25rem;
-      }
-      .bar {
-        display: flex;
-        flex-direction: column-reverse;
-        min-height: 2px;
-        background: rgba(0, 0, 0, 0.06);
-      }
-      .seg {
-        display: block;
-        min-height: 2px;
-      }
-      .tick {
-        overflow: hidden;
-        font-size: 0.6875rem;
-        line-height: 1.4;
-        text-align: center;
-        white-space: nowrap;
-        opacity: 0.6;
-      }
-      .legend {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.25rem 1rem;
-        margin: 0.75rem 0 0.25rem;
-        padding: 0;
-        font-size: 0.8125rem;
-        list-style: none;
-      }
-      .legend li {
-        display: flex;
-        align-items: center;
-        gap: 0.375rem;
-      }
-      .swatch {
-        display: inline-block;
-        width: 0.75rem;
-        height: 0.75rem;
-        border-radius: 2px;
-      }
-      .no-data {
-        margin: 1rem 0;
-      }
-      .no-data .ac-hint {
-        display: block;
-        max-width: 48rem;
-      }
-      /* The same colours the interactions panel gives these outcomes, so one vocabulary reads
-         the same on both screens — and now by token rather than by hand, which is what makes
-         that claim true. It was not: the live swatch was written here as #1890ff, Ant's LIGHT-theme
-         blue, while the tag it claimed to match rendered in the dark theme's. Both are now the
-         same hue at the same step of the same compiled palette, rather than two of them. */
-      .o-validated {
-        background: var(--ac-status-green);
-      }
-      .o-live {
-        background: var(--ac-status-blue);
-      }
-      .o-pending {
-        background: var(--ac-status-gold);
-      }
-      .o-unqueried {
-        background: var(--ac-status-red);
-      }
-      .o-abandoned {
-        background: var(--ac-status-grey);
-      }
-    `,
-  ],
+  styles: `
+    h2 { display: flex; align-items: center; }
+    .body { padding: var(--space-4) var(--section-padding); }
+    .body > :last-child { margin-bottom: 0; }
+    .kit-msg { margin: var(--space-3) var(--space-4); }
+    .kit-empty { margin: 0; }
+    .chart { display: flex; align-items: flex-end; gap: 2px; height: 10rem; overflow-x: auto; }
+    .col { display: flex; flex: 1 0 1.25rem; flex-direction: column; justify-content: flex-end; height: 100%; min-width: 1.25rem; }
+    .bar { display: flex; flex-direction: column-reverse; min-height: 2px; background: var(--color-surface-sunken); border-radius: 2px 2px 0 0; overflow: hidden; }
+    .seg { display: block; min-height: 2px; }
+    .tick { overflow: hidden; font-size: var(--font-size-xs); line-height: 1.4; text-align: center; white-space: nowrap; color: var(--color-text-muted); }
+    .legend { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); margin: var(--space-3) 0 var(--space-1); padding: 0; font-size: var(--font-size-s); list-style: none; }
+    .legend li { display: flex; align-items: center; gap: var(--space-2); }
+    .legend b { font-weight: 600; font-variant-numeric: tabular-nums; }
+    .swatch { display: inline-block; width: 0.75rem; height: 0.75rem; border-radius: 2px; }
+    .total { margin: var(--space-2) 0 0; }
+    /* The same tones the interactions panel gives these outcomes, so one vocabulary reads the same
+       on both screens. */
+    .o-validated { background: var(--tone-ok); }
+    .o-live { background: var(--tone-info); }
+    .o-pending { background: var(--tone-warn); }
+    .o-unqueried { background: var(--tone-bad); }
+    .o-abandoned { background: var(--tone-neutral); }
+  `,
 })
 export class ProjectUsagePanelComponent implements OnChanges {
   private readonly api = inject(ApiService);
@@ -248,19 +140,11 @@ export class ProjectUsagePanelComponent implements OnChanges {
   measure: 'issuance' | 'challenge' = 'issuance';
   bucket: 'day' | 'month' = 'day';
   /** Last 30 days: long enough to show a renewal pattern, short enough to read. */
-  range: [Date, Date] = [new Date(Date.now() - 29 * 86_400_000), new Date()];
+  from = isoDate(new Date(Date.now() - 29 * 86_400_000));
+  to = isoDate(new Date());
 
   ngOnChanges(): void {
     this.load();
-  }
-
-  /** 8.6 — the difference between the two measures, in one line, beside the figure. */
-  measureNote(): string {
-    return this.measure === 'issuance'
-      ? 'Issuance attempts: publications at one challenge name whose lifetimes overlap, counted once. ' +
-          'A certificate covering example.com and *.example.com publishes two values for one request, and this counts it once.'
-      : 'Challenge attempts: every published TXT value. The same wildcard certificate counts twice here — ' +
-          'raw publishing activity, not the number of certificates requested.';
   }
 
   count(b: UsageBucket, o: Outcome): number {
@@ -305,11 +189,13 @@ export class ProjectUsagePanelComponent implements OnChanges {
   }
 
   load(): void {
+    // A date input can be cleared; the old picker could not. Half a range asks nothing.
+    if (!this.from || !this.to) return;
     this.error.set(null);
     this.api
       .get<UsageResponse>(`/projects/${this.projectId()}/usage`, {
-        from: isoDate(this.range[0]),
-        to: isoDate(this.range[1]),
+        from: this.from,
+        to: this.to,
         bucket: this.bucket,
       })
       .subscribe({
@@ -323,7 +209,7 @@ export class ProjectUsagePanelComponent implements OnChanges {
  * The local calendar date, not `toISOString()` — which converts to UTC and would ask for the
  * previous day for anyone east of Greenwich after their local midnight.
  */
-function isoDate(d: Date): string {
+export function isoDate(d: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }

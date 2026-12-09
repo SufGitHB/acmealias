@@ -155,6 +155,12 @@ components:
         domainCount:
           type: integer
           description: How many domains the project holds. Same rule as nodeCount.
+        domainsWaiting:
+          type: integer
+          description: |
+            How many of those domains stop certificates right now: never seen delegated
+            (lastSuccessAt null) or not resolving on the latest check (lastCheckedAt after
+            lastSuccessAt). Same rule as nodeCount.
     Node:
       type: object
       properties:
@@ -373,6 +379,10 @@ paths:
       description: |
         `roles` and `permissions` describe what the caller may do IN THE SELECTED ACCOUNT, and are
         empty when no account is selected — which is the state every session starts in.
+
+        `staff` says whether the groups the caller signed in with name one of the deployment's
+        staff groups. `staffConsoleUrl` is the staff console's address, and is `null` unless
+        `staff` is true and the deployment has a staff console.
       responses:
         "200":
           description: OK
@@ -387,10 +397,6 @@ paths:
   /accounts:
     get:
       summary: The accounts this person belongs to
-
-        `staff` says whether the groups the caller signed in with name one of the deployment's
-        staff groups. `staffConsoleUrl` is the staff console's address, and is `null` unless
-        `staff` is true and the deployment has a staff console.
       description: Reachable with no account selected.
       responses:
         "200":
@@ -472,6 +478,10 @@ paths:
       summary: Projects this caller may see
       parameters:
         - { name: q, in: query, schema: { type: string } }
+        - name: sort
+          in: query
+          description: attention puts projects with a waiting domain or no node first; absent, by slug.
+          schema: { type: string, enum: [attention] }
         - { name: limit, in: query, schema: { type: integer } }
         - { name: offset, in: query, schema: { type: integer } }
       responses:

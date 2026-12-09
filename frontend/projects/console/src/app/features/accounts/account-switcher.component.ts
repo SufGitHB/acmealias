@@ -1,170 +1,208 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, inject, signal, viewChild,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
-import { NzButtonModule } from 'ng-zorro-antd/button';
-import { NzIconModule } from 'ng-zorro-antd/icon';
-import { NzMessageService } from 'ng-zorro-antd/message';
-import { NzSelectModule } from 'ng-zorro-antd/select';
-import { NzToolTipModule } from 'ng-zorro-antd/tooltip';
-import { accountIcon, accountLabel, apiErrorMessage } from '@acme/shared';
+import { Icon, Menu, SessionService, accountLabel, apiErrorMessage } from '@acme/shared';
 import { AccountsService } from './accounts.service';
+import { accountIconName, filterAccounts } from './account-view';
 
 /**
- * The account this session is acting in, and a way to change it (design C12).
+ * The account this session is acting in, and a way to change it (design C12): an `app-menu` in the
+ * top bar.
  *
- * It is ALWAYS rendered, including for the user who has only their personal account. It used to
- * be absent below two accounts, on the grounds that there was no choice to offer; the cost of
- * that is a navbar that changes shape the moment a second account is bought, which is the one
- * moment a person is least sure what they just did. So with one account it is inert — the name,
- * in the place the control lives, with nothing to open. Inert rather than disabled: a disabled
- * control says something is wrong, and nothing is (task 6.1a).
+ * It is ALWAYS rendered, including for the user who has only their personal account, so the bar
+ * does not change shape the moment a second account arrives — the one moment a person is least sure
+ * what they just did. With one account the menu still opens: it lists that account, "All accounts"
+ * and "Add a team account". That is also why there is no separate "+" beside it any more: adding a
+ * team account is one of the switcher's items (admin-console, "The account switcher offers the team
+ * account").
  *
- * With two or more it is a select. The SEARCH box appears at five, not at two: below that the
- * whole list is on screen and a search field is a control that costs a keystroke to dismiss and
- * finds nothing you could not already see. Five is where a list stops being scannable at a
- * glance, and it is where scrolling to the wrong entry starts being possible.
+ * The FILTER appears at five, not at two: below that the whole list is on screen and a filter
+ * field is a control that costs a keystroke to dismiss and finds nothing you could not already see.
+ * Five is where a list stops being scannable at a glance.
  *
  * The PERSONAL account is shown as a profile icon and the word "Personal", not by its name. Its
  * name is derived from its owner's address, so rendering it here puts the signed-in person's
- * identity next to the user menu that already says it — the same word twice, a centimetre apart,
- * one of them pretending to be the name of a thing. "Personal" is also what the person calls it.
+ * identity next to the user menu that already says it. "Personal" is also what the person calls it.
  *
  * A SUSPENDED account is listed and marked, never omitted (task 6.1b): its owner is the only
- * person who can pay for it, and the picker is how they reach it. Selecting one as a member is
- * refused by the service with a reason that says suspended rather than forbidden, and that
- * sentence is shown here verbatim (task 6.7).
+ * person who can restore it, and the switcher is one way they reach it. Selecting one as a member
+ * is refused by the service with a reason that says suspended rather than forbidden, and that
+ * sentence is shown in the menu verbatim (task 6.7).
  */
 @Component({
   selector: 'app-account-switcher',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, RouterLink, NzButtonModule, NzIconModule, NzSelectModule, NzToolTipModule],
+  imports: [FormsModule, RouterLink, Icon, Menu],
   template: `
-    <div class="switcher">
-      @if (accounts.hasChoice()) {
-        <nz-select
-          class="pick"
-          [nzShowSearch]="searchable()"
-          nzBorderless
-          [nzOptionOverflowSize]="12"
-          [ngModel]="accounts.current()?.id ?? null"
-          (ngModelChange)="choose($event)"
-          [nzDisabled]="switching()"
-          nzPlaceHolder="No account"
-        >
-          @for (a of accounts.accounts(); track a.id) {
-            <!--
-              nzLabel is what the CLOSED control shows and what a search matches on, so it carries
-              the same word the row does. A personal account whose label stayed its derived name
-              would read "Personal" in the list and something else once picked.
-            -->
-            <nz-option nzCustomContent [nzValue]="a.id" [nzLabel]="label(a)">
-              @if (a.kind === 'personal') {
-                <span nz-icon nzType="user" class="kind"></span>
-              }
-              {{ label(a) }}
-              @if (a.suspended) {
-                <small class="tag warn">suspended</small>
-              }
-            </nz-option>
-          }
-        </nz-select>
-      } @else {
-        <!--
-          The one-account case, and in practice that account is almost always the personal one —
-          which is exactly where showing its derived name would repeat the user menu beside it.
-          The icon follows the same rule as the list so the control does not change appearance
-          the day a second account arrives.
-        -->
-        <!--
-          A control-flow guard, NOT a non-null assertion. This branch renders whenever there is no
-          CHOICE,
-          which includes having no account selected at all — during the picker, and on the first
-          paint before the list has loaded. A current() non-null assertion there is a lie the template
-          tells the compiler, and it costs a TypeError that takes the whole screen out rather than
-          leaving one control blank.
-        -->
-        @if (accounts.current(); as a) {
-          <span class="pick inert" [attr.title]="a.slug">
-            <span nz-icon [nzType]="icon(a)"></span>
-            {{ label(a) }}
-          </span>
+    <app-menu
+      #menu
+      align="start"
+      triggerClass="ghost switch-trigger"
+      [label]="menuLabel()"
+      [disabled]="switching()"
+      (opened)="opened()"
+    >
+      <span trigger class="current">
+        @if (current(); as a) {
+          <app-icon [name]="icon(a)" />
+          <span class="name" [attr.title]="label(a)">{{ label(a) }}</span>
         } @else {
-          <span class="pick inert">No account</span>
+          <!-- No selection: the picker is the only screen reachable in that state. -->
+          <span class="name">Choose an account</span>
         }
+        <app-icon name="chevron-down" class="chev" />
+      </span>
+
+      @if (error(); as e) {
+        <p class="kit-msg bad" role="alert">{{ e }}</p>
       }
 
-      <!--
-        Add account is the buy flow (C1, C12) and leads exactly where Upgrade in a personal
-        account's navigation leads. Two entrances, one room: this one is found by someone
-        looking at which account they are in.
-      -->
-      <button
-        nz-button
-        nzType="text"
-        routerLink="/upgrade"
-        nz-tooltip
-        nzTooltipTitle="Add a team account"
-        aria-label="Add a team account"
-      >
-        <span nz-icon nzType="plus"></span>
-      </button>
-    </div>
+      <!-- A filter rather than a scroll, once there are enough accounts to scroll. -->
+      @if (searchable()) {
+        <label class="kit-search filter">
+          <app-icon name="search" />
+          <input
+            #filter
+            type="search"
+            name="q"
+            aria-label="Filter accounts"
+            placeholder="Filter accounts"
+            autocomplete="off"
+            [ngModel]="query()"
+            (ngModelChange)="query.set($event)"
+          />
+        </label>
+      }
+
+      @for (a of shown(); track a.id) {
+        <button
+          type="button"
+          role="menuitem"
+          [attr.aria-checked]="a.id === current()?.id"
+          (click)="choose(a.id)"
+        >
+          <app-icon [name]="icon(a)" />
+          <span class="item-name">{{ label(a) }}</span>
+          @if (a.suspended) {
+            <span class="kit-pill warn">Suspended</span>
+          }
+          @if (a.id === current()?.id) {
+            <app-icon name="check" class="tick" />
+          }
+        </button>
+      } @empty {
+        <p class="menu-head">No account matches “{{ query() }}”.</p>
+      }
+
+      <div role="separator"></div>
+      <a role="menuitem" routerLink="/accounts"><app-icon name="layout" />All accounts</a>
+      <a role="menuitem" routerLink="/accounts/new"><app-icon name="plus" />Add a team account</a>
+      <!-- Staff only, absent for everybody else (staff-activity D5); a new tab, as the staff console signs in on its own. -->
+      @if (staffConsoleUrl(); as url) {
+        <div role="separator"></div>
+        <a role="menuitem" class="staff" [href]="url" target="_blank" rel="noopener"><app-icon name="shield" />Staff console<app-icon class="ext" name="external-link" /></a>
+      }
+    </app-menu>
   `,
   styles: [
     `
-      /* No 'margin-inline-start: auto' any more. This used to be what pushed the whole
-       * right-hand group of the bar over, which made the bar's layout depend on a margin set by
-       * the first component that happened to sit in it — remove the switcher and the user menu
-       * drifted to the middle. The shared shell lays its bar out with 'space-between', so the
-       * group is at the window's edge whatever is in it. */
-      .switcher {
+      :host {
         display: flex;
-        align-items: center;
-        gap: 0.25rem;
+        min-width: 0;
       }
-      /* The select and the inert label occupy the same box, so the bar does not move when a
-       * second account arrives. */
-      .pick {
-        min-width: 12rem;
+      app-menu {
+        min-width: 0;
+        max-width: 100%;
       }
-      .inert {
+      /* Compact: the trigger is as wide as the name, up to a measure, then ellipsis. Below 48rem
+       * it gives way first, so the ☰ and the mark keep their place at 360px. */
+      :host ::ng-deep .switch-trigger {
+        min-width: 0;
+        max-width: 16rem;
+        padding-inline: var(--space-2);
+      }
+      .current {
         display: inline-flex;
         align-items: center;
-        gap: 0.4rem;
-        padding-inline: 0.5rem;
-        color: rgb(255 255 255 / 65%);
+        gap: var(--space-2);
+        min-width: 0;
       }
-      .tag {
-        margin-inline-start: 0.5rem;
-        opacity: 0.6;
+      .current app-icon:first-child {
+        color: var(--color-text-muted);
       }
-      /* Sits with the word rather than in a column of its own: only the personal row has one, so
-       * a reserved gutter would indent every other row against nothing. */
-      .kind {
-        margin-inline-end: 0.4rem;
-        opacity: 0.75;
+      .name {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-weight: 500;
       }
-      .tag.warn {
-        color: var(--ac-warn);
-        opacity: 1;
+      .chev {
+        color: var(--color-text-muted);
+      }
+      .filter {
+        display: block;
+        margin: var(--space-1) var(--space-1) var(--space-2);
+      }
+      .filter input {
+        width: 100%;
+      }
+      .item-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .tick {
+        margin-left: auto;
+      }
+      .kit-msg {
+        margin: var(--space-1);
+        white-space: normal;
+      }
+      @media (max-width: 48rem) {
+        :host ::ng-deep .switch-trigger {
+          max-width: 11rem;
+        }
+        /* The trigger sits at the right of a narrow bar: a menu opening rightwards from it would
+         * run off the screen, so it lines up with the trigger's right edge instead. */
+        :host ::ng-deep .kit-menu.start {
+          right: 0;
+          left: auto;
+        }
       }
     `,
   ],
 })
 export class AccountSwitcherComponent {
   protected readonly accounts = inject(AccountsService);
-  private readonly message = inject(NzMessageService);
   private readonly router = inject(Router);
+  private readonly injector = inject(Injector);
+  private readonly menu = viewChild.required<Menu>('menu');
+  private readonly filter = viewChild<ElementRef<HTMLInputElement>>('filter');
 
   protected readonly switching = signal(false);
+  protected readonly error = signal<string | null>(null);
+  protected readonly query = signal('');
+
+  protected readonly current = computed(() => this.accounts.current());
+  private readonly session = inject(SessionService);
+  /** Where the staff console is, for staff only (staff-activity D5). */
+  protected readonly staffConsoleUrl = computed(() => this.session.me()?.staffConsoleUrl ?? null);
+  protected readonly menuLabel = computed(() => {
+    const a = this.current();
+    return a ? `Account: ${accountLabel(a)}` : 'Choose an account';
+  });
 
   /**
-   * The search box appears at five accounts.
+   * The filter appears at five accounts.
    *
-   * Below that the whole list is visible at once, and a search field is then a control that has
+   * Below that the whole list is visible at once, and a filter field is then a control that has
    * to be dismissed to see what it was covering. Five is where scanning stops working.
    */
   protected readonly searchable = computed(() => this.accounts.accounts().length >= 5);
+
+  protected readonly shown = computed(() => filterAccounts(this.accounts.accounts(), this.query()));
 
   /**
    * What an account is called and shown as.
@@ -173,15 +211,23 @@ export class AccountSwitcherComponent {
    * once an account is selected — a rule kept in two places is one that will be edited in one.
    */
   protected readonly label = accountLabel;
-  protected readonly icon = accountIcon;
+  protected readonly icon = accountIconName;
+
+  /** A fresh list each time it opens; with a filter, the focus goes to it rather than the first item. */
+  protected opened(): void {
+    this.query.set('');
+    this.error.set(null);
+    if (this.searchable()) afterNextRender(() => this.filter()?.nativeElement.focus(), { injector: this.injector });
+  }
 
   /**
-   * There is no ngOnInit here any more. The list is loaded before the first render (app.config's
+   * There is no ngOnInit here. The list is loaded before the first render (app.config's
    * initializer) because the navigation is computed from the selected account's kind, and a list
    * that arrives afterwards means a navbar that changes shape after the page has settled.
    */
   protected async choose(id: string): Promise<void> {
-    if (this.switching() || id === this.accounts.current()?.id) return;
+    if (this.switching() || id === this.current()?.id) return;
+    this.error.set(null);
     this.switching.set(true);
     try {
       await this.accounts.select(id);
@@ -193,8 +239,10 @@ export class AccountSwitcherComponent {
       await this.router.navigateByUrl('/projects');
     } catch (err) {
       // A refused switch — a suspended account picked by somebody who is not its owner — leaves
-      // the session where it was, and says why in the service's own words.
-      this.message.error(apiErrorMessage(err));
+      // the session where it was, and says why in the service's own words, in the menu it was
+      // picked from (reopened: choosing an item closed it).
+      this.error.set(apiErrorMessage(err));
+      this.menu().open.set(true);
     } finally {
       this.switching.set(false);
     }

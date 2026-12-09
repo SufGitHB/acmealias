@@ -1,8 +1,6 @@
-import { Component, inject, signal } from '@angular/core';
-import { NZ_MODAL_DATA, NzModalRef, NzModalService } from 'ng-zorro-antd/modal';
-import { NzButtonModule } from 'ng-zorro-antd/button';
-import { NzIconModule } from 'ng-zorro-antd/icon';
-import { DelegationStatus, Domain, RecordCheck } from '@acme/shared';
+import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
+import { DIALOG_DATA, DelegationStatus, DialogRef, Dialogs, Domain, RecordCheck } from '@acme/shared';
+import { CopyButton } from '@acme/shared';
 
 /** What the CNAME dot describes, handed to the modal so it needs no fetch of its own. */
 export interface DelegationHelpData {
@@ -30,97 +28,48 @@ export interface DelegationHelpData {
  */
 @Component({
   selector: 'app-delegation-help-modal',
-  imports: [NzButtonModule, NzIconModule],
+  imports: [CopyButton],
   template: `
     <p>{{ meaning() }}</p>
 
     @if (data.delegation.status === 'incorrect') {
-      <p class="label">What is published now</p>
-      <code class="ac-mono block found">{{ data.delegation.found || 'something other than the record below' }}</code>
+      <p class="kit-hint label">Published now</p>
+      <code class="kit-code found">{{ data.delegation.found || 'something other than the record below' }}</code>
     }
 
     @if (record(); as r) {
-      @if (data.delegation.status === 'correct') {
-        <p class="label">The record</p>
-      } @else {
-        <p class="label">What it should be</p>
-      }
-      <div class="copyable">
-        <code class="ac-mono block">{{ r }}</code>
-        <button nz-button nzType="text" (click)="copy(r)" aria-label="Copy record">
-          <span nz-icon [nzType]="copied() ? 'check' : 'copy'"></span>
-          {{ copied() ? 'Copied' : 'Copy' }}
-        </button>
-      </div>
-      @if (copyProblem(); as msg) {
-        <p class="ac-hint">{{ msg }}</p>
-      }
+      <p class="kit-hint label">{{ data.delegation.status === 'correct' ? 'The record' : 'Publish this' }}</p>
+      <!-- The record is the point of the dialog: a block of its own to select and paste. -->
+      <div class="kit-code"><span>{{ r }}</span><app-copy-button [value]="r" label="Copy record" /></div>
     } @else {
-      <p class="ac-hint">
-        This domain has no alias yet, so there is no target to publish. That is ours to fix, not
-        yours — the alias is issued on our side.
-      </p>
+      <p class="kit-hint">No alias yet, so there is nothing to publish. The alias is issued on our side.</p>
     }
 
     @if (data.delegation.status === 'incorrect') {
       <!-- The cause a customer will not guess, and the only one this product creates on its own:
            an alias is never re-labelled, but deleting a domain and adding it again issues a NEW
-           one (design D2). Kept verbatim from the dialog this one was split out of. -->
-      <p>
-        The commonest cause is a domain that was deleted and added again. That issues a new alias,
-        and a delegation left pointing at the old one is published, well-formed, and will never
-        validate. Compare the two values above: if the target you published is an alias we no
-        longer know, this is what happened, and repointing the CNAME at the value above fixes it.
+           one (design D2). -->
+      <p class="kit-msg info">
+        Usually a domain that was deleted and added again: that issues a new alias, and the old CNAME
+        will never validate. Point it at the value above.
       </p>
     }
 
-    <div class="actions">
-      <button nz-button nzType="primary" (click)="ref.close()">Close</button>
-    </div>
+    <footer class="kit-dialog-foot">
+      <button type="button" class="primary" (click)="ref.close()">Close</button>
+    </footer>
   `,
-  styles: [
-    `
-      p {
-        margin: 0 0 0.75rem;
-      }
-      .label {
-        margin-bottom: 0.25rem;
-        color: var(--ac-muted);
-        font-size: 0.8125rem;
-      }
-      /* The record is the point of the dialog: a block of its own to select and paste. */
-      .block {
-        display: block;
-        margin-bottom: 0.75rem;
-        padding: 0.75rem;
-        background: var(--ac-ground);
-        border: 1px solid var(--ac-line);
-        border-radius: 4px;
-      }
-      .copyable {
-        display: flex;
-        align-items: flex-start;
-        gap: 0.5rem;
-      }
-      .copyable .block {
-        flex: 1;
-      }
-      .found {
-        color: var(--ac-error);
-      }
-      .actions {
-        display: flex;
-        justify-content: flex-end;
-      }
-    `,
-  ],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  styles: `
+    p { margin: 0 0 var(--space-3); }
+    .label { margin-bottom: var(--space-1); }
+    .kit-code { margin-bottom: var(--space-3); }
+    .found { color: var(--tone-bad); }
+  `,
 })
 export class DelegationHelpModalComponent {
-  readonly ref = inject(NzModalRef<DelegationHelpModalComponent, void>);
-  readonly data = inject<DelegationHelpData>(NZ_MODAL_DATA);
-
-  readonly copied = signal(false);
-  readonly copyProblem = signal<string | null>(null);
+  readonly ref = inject(DialogRef<void>);
+  readonly data = inject(DIALOG_DATA) as DelegationHelpData;
 
   /**
    * The whole record, ready to paste, or null when this domain has no alias to point at.
@@ -133,49 +82,29 @@ export class DelegationHelpModalComponent {
     return t ? `${this.data.domain.challengeName}. IN CNAME ${t}.` : null;
   }
 
-  /**
-   * The clipboard, and what to do when the browser refuses it.
-   *
-   * The fallback used to be "use the zone snippet instead" — a download that went with the DNS
-   * plan panel. There is nothing left to fall back TO but the text on screen, so that is what the
-   * message says. It is written here rather than shared with the two other dialogs that have
-   * their own copy of it: three inline copies of four lines have never cost anybody anything.
-   */
-  copy(text: string): void {
-    navigator.clipboard?.writeText(text).then(
-      () => {
-        this.copied.set(true);
-        this.copyProblem.set(null);
-      },
-      () => this.copyProblem.set('The browser refused clipboard access — select the record above and copy it by hand.'),
-    );
-  }
-
   meaning(): string {
     switch (this.data.delegation.status) {
       case 'correct':
-        return 'The CNAME is published and points at this domain’s alias. Renewals for this domain can be answered.';
+        return 'Published and pointing at this domain’s alias. Renewals can be answered.';
       case 'missing':
-        return 'Nothing resolves at this domain’s challenge name. The record below has not been published yet, and until it is, no certificate can be issued for this domain.';
+        return 'Nothing resolves at the challenge name yet. Until the record below is published, no certificate can be issued.';
       case 'incorrect':
-        return 'A record is published at this domain’s challenge name, but it points somewhere else. It looks done and it will never validate.';
+        return 'A record is published, but it points somewhere else. It looks done and will never validate.';
       case 'undetermined':
-        return 'The lookup failed — on our side or on the resolver’s. This is not a finding about your DNS, and there is nothing for you to change because of it.';
+        return 'The lookup failed on our side or the resolver’s. Not a finding about your DNS; nothing to change.';
       default:
-        return 'We have not checked this domain. Either this deployment has no verification resolver or the answer has not arrived yet; either way we are not claiming anything about your DNS.';
+        return 'Not checked yet. We are not claiming anything about your DNS.';
     }
   }
 }
 
 /** Opens the explanation. It returns nothing: every fix it describes happens elsewhere. */
-export function openDelegationHelpModal(modal: NzModalService, data: DelegationHelpData) {
-  return modal.create<DelegationHelpModalComponent, DelegationHelpData>({
-    nzTitle: `The delegation for “${data.domain.name}”`,
-    nzContent: DelegationHelpModalComponent,
-    nzData: data,
-    nzFooter: null,
+export function openDelegationHelpModal(dialogs: Dialogs, data: DelegationHelpData): DialogRef<void> {
+  return dialogs.open<DelegationHelpModalComponent, DelegationHelpData, void>(DelegationHelpModalComponent, {
+    title: `Delegation for “${data.domain.name}”`,
+    data,
     // Wide enough that a challenge name and an alias target sit on one line: a record split
     // across two lines is a record somebody mis-copies.
-    nzWidth: 640,
+    width: '40rem',
   });
 }
