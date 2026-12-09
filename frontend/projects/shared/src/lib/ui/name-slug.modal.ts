@@ -72,7 +72,7 @@ export class DerivedSlug {
 }
 
 /**
- * "New project", "New load balancer" — anything created from a slug and a display name.
+ * "New project" — anything created from a slug and a display name.
  *
  * One modal rather than one per object type: the two fields, the slug pattern and the
  * error-stays-on-the-form behaviour are identical, and a second copy would only be a second

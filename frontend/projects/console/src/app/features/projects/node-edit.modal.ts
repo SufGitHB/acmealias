@@ -10,7 +10,7 @@ import { ApiService, DIALOG_DATA, DialogRef, Dialogs, Field, LBNode, apiErrorMes
  * *supposed* to change with it.
  *
  * Clearing both is refused. A node with no address contributes nothing to the plan, so the A and
- * AAAA records for every domain on the load balancer would quietly lose a target while the node still
+ * AAAA records for every domain in the project would quietly lose a target while the node still
  * appears to exist.
  */
 @Component({

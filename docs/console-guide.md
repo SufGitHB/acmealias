@@ -9,7 +9,7 @@ for, and the handful of recipes that cover almost everything you will actually d
 
 - [Signing in, and what you can do](#signing-in-and-what-you-can-do)
 - [Screen map](#screen-map)
-- [Projects and load balancers](#projects-and-load-balancers)
+- [Projects and nodes](#projects-and-nodes)
 - [Domains](#domains)
 - [Wildcards](#wildcards)
 - [What each domain's row says](#what-each-domains-row-says)
@@ -26,7 +26,7 @@ for, and the handful of recipes that cover almost everything you will actually d
 ## Signing in, and what you can do
 
 There is no password to remember. Opening the console redirects you to the identity provider and
-back; a deep link you followed is preserved, so a link to a specific load balancer still lands you there
+back; a deep link you followed is preserved, so a link to a specific project still lands you there
 after signing in.
 
 Signing in lands you on the **account picker** rather than inside an account. A session begins with
@@ -45,7 +45,7 @@ you and confer exactly what they always did, but they can be edited and you can 
 | | `ADMIN` | `CONFIG_ADMIN` | `KEY_ROTATION` | `READ_ONLY` |
 | --- | --- | --- | --- | --- |
 | create / delete projects | yes | no | no | no |
-| load balancers, nodes, domains | yes | yes | no | no |
+| nodes, domains | yes | yes | no | no |
 | API keys create/revoke | yes | yes | yes | no |
 | see a key secret (once) | yes | yes | yes | no |
 | check now / verify records | yes | yes | yes | yes |
@@ -58,15 +58,15 @@ list someone could shorten. For the same reason the last member's **Remove** but
 account with nobody in that role is one nobody can administer.
 
 Any other role is a set of **grants**. A grant names an object type, an object, and an action, plus
-whether it reaches the things that object contains — so "read this one project" and "manage keys for
-this load balancer" are both sayable, and a contractor given the first sees only that project in
+whether it reaches the things that object contains — so "read this one project" and "add and remove
+domains anywhere in the account" are both sayable, and a contractor given the first sees only that project in
 every listing. Grants are anchored to your account: a wildcard means "everything here", and there is
 no way to write one that names anything outside it.
 
 You may only grant what you hold. The composer offers no more than your own authority, and the
 service refuses anything wider — checked against a single grant you hold rather than against your
-grants combined, so holding two load balancers does not let you issue authority over the project
-containing them. Today those are the only two; tomorrow there might be a third you never had.
+grants combined, so holding a grant on every node of a project does not let you issue authority over
+the project itself. That would also reach its domains, and any node added tomorrow.
 
 Controls you may not use are not shown. That is a convenience, not the enforcement — every action is
 checked again on the server, so nothing is reachable by poking at the API directly.
@@ -96,24 +96,28 @@ Settings
 
 **Live challenges** (`/challenges`) is no longer in the sidebar, but the address still works.
 
-## Projects and load balancers
+## Projects and nodes
 
-A **project** groups everything belonging to one customer engagement or one of our own
-products. Permission *can* be granted per project now: a role holding a grant over one project, with
-"reaches contained objects" ticked, sees and manages everything inside it and nothing outside. So
-organising projects to match teams is no longer only tidiness — it is the shape access control will
+A **project** is one set of Traefik nodes and the domains they answer for — typically one
+environment of a customer engagement or of one of our own products. Its nodes, domains and keys
+all live directly inside it; there is nothing to create in between before you can add a node or a
+domain.
+
+Permission *can* be granted per project: a role holding a grant over one project, with "reaches
+contained objects" ticked, sees and manages everything inside it and nothing outside. So
+organising projects to match teams is not only tidiness — it is the shape access control will
 follow.
 
-A **load balancer** is one environment's Traefik nodes. Record every node's public address:
-those addresses are what the customer's own DNS must point at, they are offered as the default
-restriction when you create an API key, and — for any domain whose certificate observation
-switch is on — they are the addresses this service connects to on port 443 to read what
-certificate is actually being served there. A wrong address here means a valid certificate on
-a host nobody reaches, or an observation reading somebody else's machine.
+A **node** is one Traefik instance in the project. Record every node's public address: those
+addresses are what the customer's own DNS must point at, they are what an API key's **Only from
+this project's nodes** switch allows, and — for any domain whose certificate observation switch
+is on — they are the addresses this service connects to on port 443 to read what certificate is
+actually being served there. A wrong address here means a valid certificate on a host nobody
+reaches, or an observation reading somebody else's machine.
 
-A project or load balancer that still owns children cannot be deleted. Remove the domains first — which is
-deliberate, because deleting a load balancer silently would revoke certificate renewals for everything under
-it.
+A project that still has domains cannot be deleted. Remove the domains first — which is
+deliberate, because deleting a project silently would stop certificate renewals for every name in
+it. Once the domains are gone, deleting the project takes its nodes and keys with it.
 
 ## Domains
 
@@ -152,12 +156,12 @@ deployment configured with `ACME_ALIAS_USE_DOMAIN=true` gets a readable
 `demo-example-com` instead. Either way the label of an alias that already exists never
 changes — it is published in a zone we do not control.
 
-> **One challenge name belongs to one load balancer**
+> **One challenge name belongs to one project**
 >
-> Adding `*.example.com` to a load balancer while `example.com` lives on a different
-> one is refused, and the error names the load balancer that owns it. Both would need the same CNAME pointing
+> Adding `*.example.com` to a project while `example.com` lives in a different
+> one is refused, and the error names the project that owns it. Both would need the same CNAME pointing
 > at the same alias, which would make "who may publish here" ambiguous. Move the domain, or put both
-> on the same load balancer.
+> in the same project.
 
 Removing the last domain that uses an alias removes the alias and any live challenge values with it,
 and that name stops resolving. Removing one of several domains that share an alias leaves the alias
@@ -192,7 +196,7 @@ Two limits to mention when proposing this to a customer, because both routinely 
   wildcard matches exactly one label.
 
 On the Traefik side a wildcard must be requested explicitly with `tls.domains`; a routing
-rule alone will not produce one. See [per-load-balancer setup](load-balancer-setup.md#wildcards).
+rule alone will not produce one. See [per-project setup](project-setup.md#wildcards).
 
 ## What each domain's row says
 
@@ -284,9 +288,8 @@ verdict on their zone when it is a verdict on our lookup.
 
 ## Certificate observation
 
-The **TLS** dot is not a DNS lookup. It is this service acting as a TLS client against the load
-balancer's own node addresses — the ones recorded on the [load balancer](#projects-and-load-balancers)
-— and reading what certificate is actually presented on port 443, one handshake per node
+The **TLS** dot is not a DNS lookup. It is this service acting as a TLS client against the project's
+own node addresses — the ones recorded on the [project](#projects-and-nodes) — and reading what certificate is actually presented on port 443, one handshake per node
 address, per address family, for every domain where the switch is on.
 
 **It is off until you turn it on, per domain.** Nothing is dialled for a domain until its own
@@ -312,7 +315,7 @@ stored hostname; turning it back on does not ask again.
 
 Every enabled domain is re-observed on a fixed cadence — six hours by default, configurable by
 whoever runs the service, see [Installation](installation.md#configuration-reference) — against
-every node address of its load balancer, `A` and `AAAA` checked separately wherever a node has
+every node address of its project, `A` and `AAAA` checked separately wherever a node has
 both, because a certificate renewed on one address family and not the other is invisible to a
 dual-stack visitor, including the customer checking from their own desk.
 
@@ -339,28 +342,28 @@ section.
 
 ## API keys
 
-A key is a credential with **grants**: it reaches whatever they name, and nothing else. Create one
-from a load balancer page and it gets the obvious pair — publish and withdraw challenge values for
-that load balancer — which is what a key used to be, and still the right answer for most
-deployments. All of a load balancer's Traefik nodes normally share one.
+A key is the credential your ACME client presents. There are two kinds, made with the same dialog
+and listed in different places:
 
-Keys are no longer *owned* by a load balancer, though, and the listing shows what each one can
-actually do. A key granted a whole project appears on every load balancer inside it, because it can
-genuinely act on all of them; one key for a project instead of four keys for four load balancers is
-now a thing you can ask for. The **Authority** column is where that difference is visible, and it is
-worth reading before revoking anything.
+- A **project key**, made on the project's **Keys** tab, may publish and withdraw challenge values
+  for the names in that project and nothing else, and is deleted with the project. This is the
+  right answer for almost every deployment; all of a project's Traefik nodes normally share one.
+- A **system key**, made under **Settings → System keys**, belongs to the account rather than to
+  any project. It holds a role instead of that fixed pair, and outlives every project in the
+  account.
 
 ### Creating one
 
-1. **Keys → New key** on the project. Name it after the load balancer.
-2. Optionally add source-address restrictions. The load balancer's node addresses are offered as one-click
-   defaults — take them unless the nodes egress from a different address than they ingress on.
+1. **Keys → New key** on the project. Give it a note saying what will use it.
+2. Optionally switch on **Only from this project's nodes**. It follows the project: a node added
+   later works with no change to the key. If the nodes egress from a different address than they
+   ingress on, leave it off and list the egress ranges under **Allowed networks** instead.
 3. **The secret is shown exactly once.** The dialog will not close until you confirm
    you have stored it. There is no recovery: if it is lost, revoke the key and create another.
 
 > **Rotating without downtime**
 >
-> A load balancer may hold several live keys. Create the second, deploy it to every node, confirm traffic on
+> A project may hold several live keys. Create the second, deploy it to every node, confirm traffic on
 > it via `last used`, then revoke the first. No coordinated cutover, no window where
 > renewals fail.
 
@@ -373,7 +376,7 @@ revocation.
 
 On the project's **Activity** tab. Where [Live
 challenges](#live-challenges) shows what is answerable right now, this is the history behind it: one row per
-challenge this load balancer has published, going back as far as retention keeps the record. Each
+challenge this project has published, going back as far as retention keeps the record. Each
 row carries when it was published and how long it stayed up, the domains it covered, the source
 address it was published from, the API key that published it, how many times it was queried, and
 an outcome.
@@ -445,15 +448,15 @@ A role is a name and a list of grants. Each grant is three choices and a flag:
 | **Reaches contained objects** | whether it extends to what that object contains |
 
 The flag is the one worth pausing on. Without it, a grant on a project is a grant on the project row
-itself and nothing beneath it — you can rename the project and touch none of its load balancers.
-With it, the grant reaches every load balancer, node, domain and alias inside. Inheritance never
-runs the other way: a grant on a load balancer says nothing about the project containing it.
+itself and nothing beneath it — you can rename the project and touch none of its nodes or domains.
+With it, the grant reaches every node, domain and alias inside. Inheritance never runs the other
+way: a grant on a node says nothing about the project containing it.
 
 The composer offers only actions you already hold, and the service refuses anything wider. It checks
 each proposed grant against a **single** grant you hold rather than against all of them together, so
-holding two load balancers separately does not let you issue authority over the project containing
-them. That refusal is deliberate: those two may be the only load balancers in the project today, and
-a third added tomorrow would silently fall under a grant you were never entitled to make.
+holding a grant on every node of a project does not let you issue authority over the project
+itself. That refusal is deliberate: a grant on the project would also reach its domains, and a node
+added tomorrow would silently fall under a grant you were never entitled to make.
 
 A member can hold **no role at all**. That is somebody who accepted an invitation and has not been
 given one yet — see [Inviting people](#inviting-people). They are in the account and authorised for
@@ -617,7 +620,7 @@ source address a challenge was published from.
 
 ### Rotate a credential
 
-1. Create a second key on the load balancer; store the secret.
+1. **Rotate** the project's current key, which creates a second one with the same settings; store the secret.
 2. Deploy it to every node.
 3. Wait for **last used** on the new key to update.
 4. Revoke the old key.
@@ -625,7 +628,7 @@ source address a challenge was published from.
 ### Give someone access
 
 1. Decide what they actually need. One of the seeded roles usually fits — `CONFIG_ADMIN` for a team
-   that manages its own load balancers and domains, `READ_ONLY` for someone who only needs
+   that manages its own nodes and domains, `READ_ONLY` for someone who only needs
    visibility.
 2. If neither does, make a role that does. **Roles → New role**, then add grants: naming one project
    and ticking "reaches contained objects" gives someone everything inside it and nothing outside.
@@ -641,7 +644,7 @@ source address a challenge was published from.
 3. The domain's dots — did the `CNAME` or CAA record change? Click **Check DNS** to re-check
    immediately rather than waiting for the poller. A red CAA dot stops issuance no matter how
    right everything else looks.
-4. The key's **last used** — is that load balancer talking to us at all?
+4. The key's **last used** — are that project's nodes talking to us at all?
 5. Still stuck: [troubleshooting](troubleshooting.md).
 
 ---

@@ -73,7 +73,7 @@ export class ApiKeysPanelComponent implements OnChanges {
   readonly error = signal<string | null>(null);
 
   /**
-   * Whether keys may be minted here, answered for THIS load balancer rather than for the
+   * Whether keys may be minted here, answered for THIS project rather than for the
    * caller's role. The panel is handed the row it belongs to, so the answer travels with it.
    */
   readonly canWrite = computed(() => may(this.project(), CAN_WRITE_KEYS));

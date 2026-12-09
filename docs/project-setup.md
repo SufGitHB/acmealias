@@ -1,9 +1,9 @@
 > **docs/ is for humans, not for AI.** Authoritative specification: [`../openspec/`](../openspec/).
 
-# Per-load-balancer setup
+# Per-project setup
 
-Registering a load balancer, giving it a credential, configuring Traefik, and onboarding the
-first domain. Repeat per load balancer; the domain part repeats per domain.
+Creating a project, registering its nodes, giving it a credential, configuring Traefik, and
+onboarding the first domain. Repeat per project; the domain part repeats per domain.
 
 > **Traefik 2.11 or newer is required — but check the bundled lego, not the version**
 >
@@ -35,41 +35,39 @@ first domain. Repeat per load balancer; the domain part repeats per domain.
 > domain before the delegation exists produces a confusing symptom: issuance hangs in the propagation
 > check instead of failing quickly.
 
-## Why the load balancer is the unit
+## Why the project is the unit
 
-Everything here hangs off the **load balancer** rather than the individual node, because the
-load balancer is what actually answers for a set of domains. Its nodes share one credential, and that
-credential can publish challenges for exactly the domains recorded against that load balancer — nothing
-else, regardless of what is asked for.
+Everything here hangs off the **project** rather than the individual node, because the project is
+what actually answers for a set of domains. Its nodes share one credential, and that credential can
+publish challenges for exactly the domains recorded in that project — nothing else, regardless of
+what is asked for.
 
 ```
-project  acme-shop
-└── load balancer  eu-prod      nodes 203.0.113.10, 203.0.113.11
-    ├── api key  k_7f3a91c4     restricted to those two addresses
-    └── domains
-        ├── shop.example.com          ─┐
-        ├── example.com               ─┤ 3 domains
-        └── *.example.com             ─┘ 2 challenge names, 2 CNAMEs
+project  acme-shop              nodes 203.0.113.10, 203.0.113.11
+├── api key  k_7f3a91c4         only from those two addresses
+└── domains
+    ├── shop.example.com          ─┐
+    ├── example.com               ─┤ 3 domains
+    └── *.example.com             ─┘ 2 challenge names, 2 CNAMEs
 ```
 
-## Step 1 — register the load balancer
+## Step 1 — create the project
 
 1. **Create the project**
 
-   In the console, **Projects → New project**. A project is a customer engagement or one
-   of our own products; it is also the unit that permissions are granted on, so it is worth matching
-   however teams are already organised.
+   In the console, **Projects → New project**. A project is one set of Traefik nodes and the
+   domains they answer for — typically one environment of a customer engagement or of one of our
+   own products. Give it a slug that matches how that environment is referred to elsewhere —
+   `acme-shop`, `acme-shop-staging`. The project is also the unit that permissions are granted on,
+   so it is worth matching however teams are already organised.
 
-2. **Create the load balancer**
+2. **Add the nodes and their public addresses**
 
-   Inside the project, **New load balancer**. Give it a slug that matches how the environment
-   is referred to elsewhere — `eu-prod`, `eu-staging`.
-
-3. **Add the nodes and their public addresses**
+   On the project's **Overview**, **Add node** once per Traefik node.
 
    These addresses are used for two things: they are what the customer is asked to point the
-   domain's `A`/`AAAA` records at, and they are offered as the default source restriction on API
-   keys. Once a domain's certificate observation switch is on (see
+   domain's `A`/`AAAA` records at, and they are what an API key's **Only from this project's nodes**
+   switch allows. Once a domain's certificate observation switch is on (see
    [step 4](#step-4-onboard-a-domain)), they are also the addresses this service connects to on
    port 443 to read what is actually being served. Get them right — a wrong address here produces
    a certificate on a host nobody reaches.
@@ -88,23 +86,23 @@ Shown below without the prefix for readability:
 
 ```
 acmeservice adminctl project create --slug acme-shop --name "Acme Shop"
-acmeservice adminctl loadbalancer create --project acme-shop --slug eu-prod --name "EU production"
-acmeservice adminctl node add --loadbalancer acme-shop/eu-prod --label a --ipv4 203.0.113.10
-acmeservice adminctl node add --loadbalancer acme-shop/eu-prod --label b --ipv4 203.0.113.11
+acmeservice adminctl node add --project acme-shop --label a --ipv4 203.0.113.10
+acmeservice adminctl node add --project acme-shop --label b --ipv4 203.0.113.11
 ```
 
 ## Step 2 — mint the API key
 
 1. **Create it**
 
-   On the load balancer page, **API keys → Create key**. Name it after the load balancer so an audit
-   entry is readable a year from now.
+   On the project's **Keys** tab, **New key**. Give it a note saying what will use it — `traefik
+   eu-prod` — so an audit entry is readable a year from now.
 
-2. **Restrict it to the load balancer's addresses**
+2. **Restrict it to the project's nodes**
 
-   The CIDR editor offers the load balancer's node addresses as one-click defaults —
-   `203.0.113.10/32` and `203.0.113.11/32`. Accept them unless the nodes egress
-   from a different address than they ingress on, in which case use the egress addresses.
+   Switch on **Only from this project's nodes**. The limit follows the project rather than copying
+   today's addresses: a node added later can publish with no change to the key. Leave it off if the
+   nodes egress from a different address than they ingress on, and list the egress addresses under
+   **Allowed networks** instead.
 
    > **Check the egress address, not the ingress address**
    >
@@ -114,13 +112,13 @@ acmeservice adminctl node add --loadbalancer acme-shop/eu-prod --label b --ipv4 
 
 3. **Store the secret immediately**
 
-   It is displayed exactly once and cannot be recovered. Put it straight into wherever that load balancer's
+   It is displayed exactly once and cannot be recovered. Put it straight into wherever that project's
    secrets live. If you lose it, delete the key and create another — there is no recovery path, by
    design.
 
 ## Step 3 — configure Traefik
 
-Identical on every node of the load balancer.
+Identical on every node of the project.
 
 ### Static configuration
 
@@ -176,17 +174,17 @@ services:
 
 > **Each node runs ACME independently — that is fine**
 >
-> Unless the load balancer shares its `acme.json`, each node obtains its own certificates and
+> Unless the nodes share one `acme.json`, each node obtains its own certificates and
 > each will publish its own challenge value. Those values coexist at the same name, which this service
 > supports by design, and each node cleans up only its own. No coordination is needed. It does mean
 > a certificate per node per domain, and CA rate-limit consumption multiplied by the node count, which
-> matters only if a load balancer serves hundreds of domains.
+> matters only if a project serves hundreds of domains.
 
 ## Step 4 — onboard a domain
 
-1. **Add the domain to the load balancer**
+1. **Add the domain to the project**
 
-   On the load balancer page, **Domains → Add domain**. Enter the exact name the certificate
+   On the project's **Domains & DNS** tab, **Add domain**. Enter the exact name the certificate
    will cover: `shop.example.com`, `example.com`, or `*.example.com`.
    The service assigns the alias label itself — there is nothing to fill in and nothing to choose —
    and the label it assigned appears on the domain's `CNAME` dot below.
@@ -203,7 +201,7 @@ services:
 
    The address records the customer needs (`shop.example.com. IN A 203.0.113.10`, and so on for
    every node) are not generated for you: the customer already told *us* those addresses when the
-   load balancer's nodes were registered, so there is nothing this service can check about them
+   project's nodes were registered, so there is nothing this service can check about them
    that the customer does not already know — send those the way you would send any other DNS
    change request.
 
@@ -214,7 +212,7 @@ services:
    [Installation](installation.md).)
 
    The repository's own development stack runs the default too: `./scripts/dev.sh seed` reads the
-   generated label back out of `acmeservice adminctl loadbalancer dns demo/prod` and writes it into
+   generated label back out of the database and writes it into
    the fake internet's `example.com` zone for you, so every reset issues against a different label.
    To see the current one: `dig @127.0.0.1 -p 8053 _acme-challenge.demo.example.com CNAME +short`.
 
@@ -228,7 +226,7 @@ services:
 
 4. **Verify, rather than believe**
 
-   The domain's `CNAME` dot checks itself whenever you open the load balancer, and turns green
+   The domain's `CNAME` dot checks itself whenever you open the project, and turns green
    once it resolves to this domain's alias — red means something resolves but not the alias we
    need (with what was found instead), grey means it could not be checked or has not been checked
    yet. Do not proceed until it is green — everything downstream depends on it, and a wrong CNAME
@@ -331,10 +329,10 @@ lifetime regardless of what this service does.
 The customer's CNAME can be left in place — it is inert while unused, and leaving it means a
 future retry needs no further contact with them.
 
-## Checklist per load balancer
+## Checklist per project
 
-- [ ] Project, load balancer and every node address registered
-- [ ] API key created, restricted to the nodes' egress addresses, secret stored
+- [ ] Project and every node address registered
+- [ ] API key created, limited to the nodes' egress addresses, secret stored
 - [ ] Traefik static config on every node: `httpreq` provider, public resolvers
 - [ ] `HTTPREQ_MODE` unset, CNAME support not disabled
 - [ ] Challenge API reachable from every node (`curl -u` returns 400, not 401 — see below)
@@ -343,7 +341,7 @@ future retry needs no further contact with them.
 
 > **Quick credential test**
 >
-> From an LB node, with an empty body:
+> From one of the project's nodes, with an empty body:
 >
 > ```
 > curl -si -u "k_7f3a91c4:$ACME_KEY" \
@@ -356,4 +354,4 @@ future retry needs no further contact with them.
 
 ---
 
-2 · Per-load-balancer setup — [← DNS zone setup](dns-zone-setup.md) · Next: [Install & configure →](installation.md)
+2 · Per-project setup — [← DNS zone setup](dns-zone-setup.md) · Next: [Install & configure →](installation.md)

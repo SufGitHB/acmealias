@@ -5,7 +5,7 @@
 #   ./scripts/dev.sh down            stop, keeping the database and realm
 #   ./scripts/dev.sh restart        down, then up — picks up compose/.env edits
 #   ./scripts/dev.sh reset [--yes]   destroy + up + seed — the "fresh clone" button
-#   ./scripts/dev.sh seed            sample project, load balancer, wildcard domain, API key
+#   ./scripts/dev.sh seed            sample project with nodes, wildcard domain, API key
 #   ./scripts/dev.sh issue           force a real DNS-01 issuance through the fake CA
 #   ./scripts/dev.sh status          what is running, the URLs, the test logins
 #   ./scripts/dev.sh logs [svc...]   follow logs; no argument means api and web

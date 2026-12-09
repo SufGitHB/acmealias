@@ -166,7 +166,7 @@ With the delegation live and verified, the zone is empty and answers `NXDOMAIN` 
 every name in it — which is correct. Names appear as domains are added to the inventory, one alias
 label each. Nothing further is ever needed in the parent zone.
 
-Next: [register a load balancer and onboard its first domain](load-balancer-setup.md).
+Next: [create a project and onboard its first domain](project-setup.md).
 
 ## Mistakes worth avoiding
 
@@ -181,4 +181,4 @@ Next: [register a load balancer and onboard its first domain](load-balancer-setu
 
 ---
 
-1 · DNS zone setup — [← Overview](README.md) · Next: [Per-load-balancer setup →](load-balancer-setup.md)
+1 · DNS zone setup — [← Overview](README.md) · Next: [Per-project setup →](project-setup.md)

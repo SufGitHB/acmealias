@@ -23,7 +23,7 @@ needs correcting. You may update `docs/` when asked, but never cite it as a sour
 
 # acmeservice
 
-One small service that lets every Traefik load balancer we run obtain TLS certificates for
+One small service that lets every Traefik node we run obtain TLS certificates for
 customer domains — without anybody handing us the keys to their DNS.
 
 > **Status: pre-implementation.** This documents the service as designed. Nothing here
@@ -70,7 +70,7 @@ queries.
 
 1.  traefik's ACME client resolves that CNAME itself and posts the target:
       POST /present {"fqdn": "shop-example-com.acmeservice.cloudpowered.services.",
-                     "value": "gfj9Xq..."}          authenticated with the load balancer's API key
+                     "value": "gfj9Xq..."}          authenticated with the project's API key
 2.  acmeservice  ── stores the value, starts answering DNS with it ──▶ 200 OK
 3.  Let's Encrypt asks public DNS for  _acme-challenge.shop.example.com  TXT
 4.  example.com's nameserver answers:  CNAME shop-example-com.acmeservice.cloudpowered.services.
@@ -86,11 +86,11 @@ queries.
 > (`shop-example-com.acmeservice.cloudpowered.services.`). A client that does not follow
 > CNAMEs posts the customer's name (`_acme-challenge.shop.example.com.`) instead. The API
 > accepts **either**, resolves both to the same alias, and applies the same
-> authorization — so a load balancer running something other than Traefik works unchanged.
+> authorization — so a node running something other than Traefik works unchanged.
 >
 > Because both are normal, the form we receive says nothing about whether the customer's CNAME is
 > healthy. The authoritative check for that is
-> [the domain's own check](load-balancer-setup.md#step-4-onboard-a-domain), which resolves the record directly.
+> [the domain's own check](project-setup.md#step-4-onboard-a-domain), which resolves the record directly.
 
 Steps 1 and 6 are why the service needs two very different things from infrastructure: an
 ordinary HTTPS endpoint, *and* a genuinely public authoritative nameserver on port 53. What we
@@ -104,13 +104,13 @@ and its `design.md`, which are authoritative and are not restated here.
 1. **[DNS zone setup](dns-zone-setup.md)** — one-time delegation of
    `acmeservice.cloudpowered.services` from the parent zone, with the exact records and the
    verification commands. *For whoever owns the parent zone.*
-2. **[Per-load-balancer setup](load-balancer-setup.md)** — registering a load balancer, minting its
-   API key, the Traefik static configuration, and onboarding a domain end to end. *For LB / proxy
+2. **[Per-project setup](project-setup.md)** — creating a project and its nodes, minting its API
+   key, the Traefik static configuration, and onboarding a domain end to end. *For proxy
    operators.*
 3. **[Install & configure](installation.md)** — deploying the service itself: database, migrations,
    the full environment variable reference, OIDC client, and the first administrator. *For whoever
    runs the service.*
-4. **[Admin console guide](console-guide.md)** — using the web UI: projects, load balancers, domains
+4. **[Admin console guide](console-guide.md)** — using the web UI: projects and nodes, domains
    and wildcards, certificate observation, API keys, live challenges and the audit log. *For
    everyday users.*
 5. **[Troubleshooting](troubleshooting.md)** — "certificates stopped renewing" and every other
@@ -118,13 +118,13 @@ and its `design.md`, which are authoritative and are not restated here.
 
 ## Vocabulary
 
-Four terms recur throughout these pages. They are worth getting straight now.
+Five terms recur throughout these pages. They are worth getting straight now.
 
 | Term | Meaning |
 | --- | --- |
-| **Project** | A customer engagement or one of our own products. The top of the inventory, and the unit that permissions are granted on. |
-| **Load balancer** | One or more Traefik nodes fronting one environment for a project. The unit that holds node addresses and API keys, and the unit a certificate request is authorized against. |
-| **Domain** | One name a load balancer answers for: a host (`shop.example.com`), an apex (`example.com`), or a wildcard (`*.example.com`). |
+| **Project** | One set of Traefik nodes and the domains they answer for — typically one environment of a customer engagement or of one of our own products. It holds node addresses, domains and API keys directly; it is the unit a certificate request is authorized against, and the unit that permissions are granted on. |
+| **Node** | One Traefik instance in a project, recorded by its public addresses. The customer's address records point at them. |
+| **Domain** | One name a project answers for: a host (`shop.example.com`), an apex (`example.com`), or a wildcard (`*.example.com`). |
 | **Alias** | The single label inside our zone that a customer's `_acme-challenge` CNAME points at — a label the service assigns, e.g. `k7m3q9x2r4tv8w1p`. Several domains can share one alias; see [wildcards](console-guide.md#wildcards). |
 
 ## What this service is not

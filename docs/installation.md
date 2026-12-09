@@ -294,7 +294,7 @@ docker compose logs -f acmeservice
 > every path group (design P16), and what was a topology guarantee is now a
 > reverse-proxy rule you have to write.
 >
-> `/metrics` names your customers' projects and load balancers in its labels, and
+> `/metrics` describes the shape of your customers' traffic, and
 > `/api/admin/` is the staff surface. Neither should be reachable from the
 > internet. Deny both on the public virtual host and scrape metrics from the host
 > itself over loopback.
@@ -313,7 +313,7 @@ Terminate TLS on the existing proxy, as with everything else we run.
 
 | Hostname | Backend | Who may reach it |
 | --- | --- | --- |
-| `acme-api.cloudpowered.services` | `127.0.0.1:8080` | Our load balancer node addresses only. Restrict at the proxy or the firewall. |
+| `acme-api.cloudpowered.services` | `127.0.0.1:8080` | Our Traefik nodes' addresses only. Restrict at the proxy or the firewall. |
 | `acme-console.cloudpowered.services` | `127.0.0.1:8080` | Office ranges and VPN. Block `/metrics` and `/api/admin/` here. |
 
 > **These certificates cannot come from this service**
@@ -372,7 +372,7 @@ and a verb without one is refused rather than guessing.
 | | `ADMIN` | `CONFIG_ADMIN` | `KEY_ROTATION` | `READ_ONLY` |
 | --- | --- | --- | --- | --- |
 | create / delete projects | yes | no | no | no |
-| load balancers, nodes, domains | yes | yes | no | no |
+| nodes, domains | yes | yes | no | no |
 | API keys create/revoke | yes | yes | yes | no |
 | see a key secret (once) | yes | yes | yes | no |
 | check now / verify records | yes | yes | yes | yes |
@@ -386,9 +386,8 @@ role whose authority could be edited away one row at a time would not.
 Everything below `ADMIN` is a set of grants you can change. A grant is
 `[object type, object, action]` plus a flag saying whether it reaches objects contained by the one
 it names, and every grant is anchored to one account: a wildcard means "everything in this account",
-never "everywhere". So a role that reads one project, or an API key that publishes challenges for a
-whole project rather than one load balancer, is now expressible — the latter being the request that
-prompted the model in the first place. The console's Roles screen composes them; the composer offers
+never "everywhere". So a role that reads one project, or that manages domains and nothing else, is
+expressible. The console's Roles screen composes them; the composer offers
 only what the person using it already holds, because a subject may grant only what it holds.
 
 Open `https://acme-console.cloudpowered.services/`. You are redirected to the IdP and back, and land
@@ -425,7 +424,7 @@ dig @203.0.113.53 www.example.org A          # expect REFUSED
 
 # the challenge API authenticates but is not exposed to the world
 curl -si -u "k_xxx:$SECRET" -X POST https://acme-api.cloudpowered.services/present -d '{}'
-                                              # expect 400 from an LB node
+                                              # expect 400 from a Traefik node
 
 # health and metrics are NOT reachable from outside
 curl -si https://acme-api.cloudpowered.services/metrics     # expect 404
@@ -594,7 +593,7 @@ naming the groups they have and the group they need.
 | `challenge.ttl` | `ACME_CHALLENGE_TTL` | `30s` | TTL on challenge TXT answers. |
 | `challenge.lifetime` | `ACME_CHALLENGE_LIFETIME` | `1h` | How long an uncleaned challenge record survives. Far longer than an issuance needs, short enough that a crashed client leaves nothing lingering. |
 | `challenge.sweep_interval` | `ACME_SWEEP_INTERVAL` | `5m` | Deletion of expired rows. Expired values stop being answered immediately regardless, so this is housekeeping, not correctness. |
-| `challenge.interaction_retention` | `ACME_INTERACTION_RETENTION` | `0s` | How long a closed interaction row is kept; `0` means forever. These rows hold a customer load balancer's client IP, so nothing is deleted until you say so. `4320h` — two Let's Encrypt renewal cycles — is the recommendation on record. |
+| `challenge.interaction_retention` | `ACME_INTERACTION_RETENTION` | `0s` | How long a closed interaction row is kept; `0` means forever. These rows hold the client IP of a customer's node, so nothing is deleted until you say so. `4320h` — two Let's Encrypt renewal cycles — is the recommendation on record. |
 | `challenge.activation_fresh_interval` | `ACME_ACTIVATION_FRESH_INTERVAL` | `5m` | How often a domain whose delegation has never been seen is re-checked. It is offline until one check sees it, and it is never given up on — somebody who adds a domain on Friday and publishes the CNAME on Monday is activated on Monday. |
 | `challenge.activation_settled_interval` | `ACME_ACTIVATION_SETTLED_INTERVAL` | `24h` | How often an already-activated domain is re-checked. This only informs: a failed re-check never takes a domain offline, so the number is about how soon you would like to tell somebody their delegation broke, not how fast you must react. |
 | `challenge.trusted_proxy_cidrs` | `ACME_TRUSTED_PROXY_CIDRS` | *empty* | Peers whose forwarding headers are believed. Required if any API key is address-restricted. A list in the file, comma-separated in the variable. |
@@ -614,7 +613,7 @@ public internet has had the record all along. Point this at a public recursor.
 
 ### `observation` — reading customers' own certificates
 
-Whether, and how often, this service dials a load balancer's own node addresses and reads what
+Whether, and how often, this service dials a project's own node addresses and reads what
 certificate they present on port 443 — the operator side of the per-domain switch documented in
 [Certificate observation](console-guide.md#certificate-observation). It is a separate top-level
 block rather than living under `challenge`, because nothing here gates whether a challenge is
@@ -631,7 +630,7 @@ published; it gates a check that runs after a certificate already exists.
 **Observation is free.** No usage event, no charge, nothing on an invoice — only a published
 challenge is billed, and that does not change here. The per-domain fee an earlier design had
 considered would have been the thing bounding how often this connects to somebody else's
-production load balancer; without it, `observation.interval`'s floor is that bound instead, which
+production node; without it, `observation.interval`'s floor is that bound instead, which
 is why it is validated rather than trusted.
 
 ### `mail` — who the deployment is when it sends
@@ -682,7 +681,7 @@ arrives](troubleshooting.md#mail-that-is-sent-but-never-arrives).
 | --- | --- |
 | `/readyz` failing | Usually the database. Publishes fail; DNS keeps answering from the in-memory view, so this can be invisible from outside. |
 | **External synthetic DNS query** against the zone apex, UDP *and* TCP | The single most valuable check. It is what catches a firewall change that nobody connected to certificates. |
-| Authentication failure rate | A misconfigured load balancer after a key rotation, or someone probing. |
+| Authentication failure rate | A misconfigured node after a key rotation, or someone probing. |
 | Authorization refusals | A domain in Traefik that nobody added to the inventory. Benign, but it means a certificate is quietly not renewing. |
 | DNS queries by response code | A rise in `NXDOMAIN` can mean an alias was deleted while a customer CNAME still points at it. |
 
@@ -761,4 +760,4 @@ valid, so nothing has to be renegotiated externally.
 
 ---
 
-3 · Install & configure — [← Per-load-balancer setup](load-balancer-setup.md) · Next: [Admin console guide →](console-guide.md)
+3 · Install & configure — [← Per-project setup](project-setup.md) · Next: [Admin console guide →](console-guide.md)

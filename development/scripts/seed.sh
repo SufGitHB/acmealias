@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Seeds a fresh clone up to a populated console: a sample project, load balancer,
+# Seeds a fresh clone up to a populated console: a sample project, its
 # nodes, a wildcard domain and an API key, through `acmeservice adminctl` —
 # the same code path an operator uses, so a seed that works proves the CLI
 # works. Keycloak needs no seeding here: its realm, four groups and four test

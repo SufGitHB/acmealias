@@ -67,6 +67,6 @@
 // authorization: the whole check was one comparison. A key is a subject now,
 // anchored to the account and holding grants, which is what lets one key cover a
 // whole project — the request that started the change. KeyCreate takes
-// --loadbalancer for the common case and --grant for anything else; see
+// --project for the common case and --grant for anything else; see
 // GrantSpec for the form.
 package adminctl

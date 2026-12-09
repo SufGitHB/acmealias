@@ -71,7 +71,6 @@ export const ANY = '*';
 export const OBJECT_TYPES = [
   { value: ANY, label: 'Anything in this account' },
   { value: 'project', label: 'Project' },
-  { value: 'load_balancer', label: 'Load balancer' },
   { value: 'lb_node', label: 'Node' },
   { value: 'domain', label: 'Domain' },
   { value: 'alias', label: 'Alias' },

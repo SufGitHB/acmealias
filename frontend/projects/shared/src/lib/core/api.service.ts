@@ -113,7 +113,7 @@ export class ApiService {
 /**
  * The one error-surfacing path: whatever reason the service gave for a rejection reaches the
  * user verbatim, because the server is the authority on validation and its message names the
- * rule (or the conflicting load balancer) that the client cannot know about.
+ * rule (or the conflicting object) that the client cannot know about.
  *
  * The management API answers with one JSON error shape; `message` is read first, `error` second
  * so a plain-string or Echo-default body still shows something useful.

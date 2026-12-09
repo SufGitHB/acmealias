@@ -1,6 +1,6 @@
 # acmeservice
 
-`acmeservice` lets our Traefik load balancers obtain Let's Encrypt certificates, via the DNS-01
+`acmeservice` lets our Traefik nodes obtain Let's Encrypt certificates, via the DNS-01
 challenge, for domains whose DNS we do not administer — without ever collecting a customer's DNS
 credentials.
 
@@ -150,7 +150,7 @@ it does in production (session cookies are host-only):
 
 ```
 ./scripts/dev.sh up                # the whole stack, including both live-reloading halves
-./scripts/dev.sh seed              # sample project, load balancer, wildcard domain, API key
+./scripts/dev.sh seed              # sample project with two nodes, wildcard domain, API key
 ./scripts/dev.sh watch             # up, then follow the api and web logs
 ```
 
@@ -166,7 +166,7 @@ sides:
 | `http://auth.localhost` | authentik, the identity provider; `admin-user` / `devpass` signs in with the ADMIN role |
 | `http://www.localhost` | the marketing site, and where signing out lands |
 | `http://mail.localhost` | mailpit — every message the stack sends, delivered nowhere and readable here |
-| `https://demo.example.com` (`:443`, via `--acme`) | the customer-like LB, on a real DNS-01 certificate |
+| `https://demo.example.com` (`:443`, via `--acme`) | the customer-like Traefik (`traefik-lb`), on a real DNS-01 certificate |
 
 The console must keep calling its **own** origin's `/api`: the session and CSRF cookies are
 `SameSite=Lax` and host-only, and `localhost` is not a public suffix, so `acme-console.localhost`
@@ -201,7 +201,7 @@ possible without touching anything public:
 - **Everything else goes to a real upstream**, so containers still reach the internet.
 
 `./scripts/dev.sh issue` drives one end to end: it discards the stored certificate (traefik-lb
-keeps one for ~90 days, so restarting alone proves nothing), restarts the load balancer, waits
+keeps one for ~90 days, so restarting alone proves nothing), restarts traefik-lb, waits
 for the certificate on the wire to become one pebble signed, prints the `challenge_publish` /
 `challenge_withdraw` pairs our own API served, and fetches the site through the result. That is
 unmodified Traefik, real lego, real ACME — nothing stubbed.
@@ -217,10 +217,10 @@ own root *and* intermediate (Traefik's fallback when issuance fails is a self-si
 of its own, so verifying is the whole point); that one certificate covers `demo.example.com` and
 `*.demo.example.com` with both challenge values answerable at the one shared name simultaneously;
 that `/present` and `/cleanup` both fired and the alias afterwards answers NOERROR-and-empty
-rather than NXDOMAIN; that a key belonging to another load balancer is refused and a
+rather than NXDOMAIN; that a key belonging to another project is refused and a
 CIDR-restricted key is enforced in both directions, forged `X-Forwarded-For` included; that
 restarting the api container between publishing a challenge and its validation still yields a
-certificate; that `adminctl loadbalancer dns demo/prod` matches the zone CoreDNS is serving,
+certificate; that the demo project's domains, as the console reads them, match the zone CoreDNS is serving,
 record for record, on the challenge aliases; that a signed-in user holds a role because of a
 membership in one account and not because of a group claim, with the `CONFIG_ADMIN`/`KEY_ROTATION`
 boundary pinned in both directions; that a new session has selected nothing and is still offered
@@ -246,7 +246,7 @@ anything that touches the challenge API, the DNS server, the seed or the CoreDNS
 [`development/dns/zones/example.com.zone.tmpl`](development/dns/zones/example.com.zone.tmpl) — the
 template the served `example.com.zone` is rendered from. The stack runs the shipped default for
 alias labels (randomly generated), so the `_acme-challenge` CNAME cannot be checked in: the seed
-reads the label back from `adminctl loadbalancer dns demo/prod` and substitutes it. Every reset
+reads the label back from the database and substitutes it. Every reset
 issues against a different label.
 
 There are no makefiles; everything is a bash script.
@@ -268,7 +268,7 @@ name under `development/scripts/` — that is where the work and the explanatory
 | `./scripts/dev.sh down` | stop it, keeping state |
 | `./scripts/dev.sh restart [--acme]` | `down` then `up` — what picks up a `compose.yaml` or `.env` edit |
 | `./scripts/dev.sh reset [--yes]` | destroy + up + seed — use after editing `realm/*.json` or a migration |
-| `./scripts/dev.sh seed` | sample project, load balancer, wildcard domain, API key (idempotent) |
+| `./scripts/dev.sh seed` | sample project with two nodes, wildcard domain, API key (idempotent) |
 | `./scripts/dev.sh issue` | force a real DNS-01 issuance through the fake CA and verify it |
 | `./scripts/dev.sh status` | what is running, URLs, test logins, whether it is seeded |
 | `./scripts/dev.sh logs [svc...]` | follow logs; no argument means `api` and `web` |
@@ -307,17 +307,17 @@ until the previous one verifies green.
    `acmeservice adminctl account create --slug … --name … --owner <idp-subject> --credits 25` once,
    then sign in. (Only for a shared account: signing in gives every user their own personal one.)
    and select it. See [`docs/installation.md`](docs/installation.md) step 2 and step 6.
-5. **Enter the existing fleet into the inventory** — projects, load balancers with node addresses, and
-   the domains each already answers for. Read-only reality capture; nothing changes for those
-   domains yet. See [`docs/load-balancer-setup.md`](docs/load-balancer-setup.md) step 1.
+5. **Enter the existing fleet into the inventory** — projects with their node addresses, and the
+   domains each already answers for. Read-only reality capture; nothing changes for those
+   domains yet. See [`docs/project-setup.md`](docs/project-setup.md) step 1.
 6. **Onboard one test domain**, publish its DNS plan, and use the console's own verification until
-   every row is green before moving anything live. See [`docs/load-balancer-setup.md`](docs/load-balancer-setup.md)
+   every row is green before moving anything live. See [`docs/project-setup.md`](docs/project-setup.md)
    steps 2–4.
 7. **Move one Traefik router** to the new certificate resolver and watch a full cycle: `/present`
    logged, propagation check passes, certificate issued, `/cleanup` logged. Then **roll out per
    domain**, each gated on its DNS plan verifying green — no deadline, no big-bang cutover.
 
-   **If that load balancer runs Traefik 2.11**, do one extra check first, because nothing in this
+   **If that project's nodes run Traefik 2.11**, do one extra check first, because nothing in this
    repository exercises it: the dev stack's customer-like proxy is `traefik:v3.1` and there is no
    version matrix. 2.11 is the supported floor only because of the lego it bundles, so confirm the
    bundled lego before trusting it —
@@ -332,7 +332,7 @@ until the previous one verifies green.
    lego below it asks the customer's own zone for the TXT value and never arrives here. Check the
    actual tag rather than reasoning from the Traefik version: the mapping is not monotonic —
    Traefik 2.11 bundles a *newer* lego than Traefik 3.0 does. Then watch **one full
-   present -> validate -> cleanup cycle** on that load balancer, in our own api log
+   present -> validate -> cleanup cycle** on those nodes, in our own api log
    (`challenge_publish` then `challenge_withdraw` for the same name) and not only in Traefik's,
    before moving any further domain onto it.
 
@@ -341,11 +341,11 @@ domain — worth pushing for above two or three hostnames), the **Traefik 2.11-o
 requirement** (what matters is that the bundled lego follows CNAMEs by default, which every lego
 from 4.9 onwards does — and Traefik 2.11 ships a newer lego than Traefik 3.0 does), why `LEGO_DISABLE_CNAME_SUPPORT` must never be set, and how to ask a customer
 for the optional, defence-in-depth CAA records: see
-[`docs/load-balancer-setup.md`](docs/load-balancer-setup.md).
+[`docs/project-setup.md`](docs/project-setup.md).
 
 **Rollback.** Per-domain: move the router back to its previous certificate resolver — already-issued
 certificates are files in Traefik's own store and stay valid regardless. See
-[`docs/load-balancer-setup.md`](docs/load-balancer-setup.md), "Rolling back". Rolling the *service* back to an
+[`docs/project-setup.md`](docs/project-setup.md), "Rolling back". Rolling the *service* back to an
 earlier image is only a tag change when the release being reverted carried no migration: an older
 binary refuses to start against a schema a newer one has already migrated (on purpose — the
 alternative is silent data corruption), so rolling back across a migration is a
@@ -377,7 +377,7 @@ twice as often as they did. Both numbers are in the API and both are labelled; t
 issuance attempts by default and offers challenge attempts beside them.
 
 **Neither is a count of certificates, and nothing in this service is labelled that way.** The
-certificate is finalized between the load balancer's ACME client and the CA, which happens after
+certificate is finalized between Traefik's ACME client and the CA, which happens after
 our part is over and which we never observe. `validated` means "we published it and the CA came
 and read it" — the strongest statement this service is in a position to make.
 
@@ -395,12 +395,12 @@ Each attempt carries one of five outcomes, derived at read time and never stored
 looking, which almost always means the customer's `_acme-challenge` CNAME is missing, wrong, or
 was removed — the one failure that breaks the delegation this whole service depends on.
 
-**Scope: per project and per load balancer. There is no per-domain report and none is planned.**
+**Scope: per project. There is no per-domain report and none is planned.**
 Project usage is on the project page and at `GET /api/v1/projects/{id}/usage` (required `from` and
 `to`, `bucket=day|month`); inventory size over time is beside it and at
 `GET /api/v1/projects/{id}/inventory-history`. The drill-down from a project-level signal is the
-load balancer's interactions list — `GET /api/v1/loadbalancers/{id}/interactions?unqueried=true`,
-or the "never queried only" switch on the load balancer screen — which names the alias and the
+project's interactions list — `GET /api/v1/projects/{id}/interactions?unqueried=true`,
+or the "never queried only" switch on the project's **Activity** tab — which names the alias and the
 domains it served. Both reporting routes need only the permission that reads inventory, so every
 role that can see a project can see its numbers, and neither writes anything.
 
@@ -436,5 +436,5 @@ about it:
   carries no domain, alias, project or key label, and deliberately so: one time series per domain
   is exactly the cardinality growth that makes a Prometheus server unusable, and the series would
   outlive the domains. When the alert fires, the drill-down is
-  `GET /api/v1/loadbalancers/{id}/interactions?unqueried=true`, which names the alias and its
+  `GET /api/v1/projects/{id}/interactions?unqueried=true`, which names the alias and its
   domains. There is no per-domain endpoint and none is coming.

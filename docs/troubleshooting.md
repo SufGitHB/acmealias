@@ -20,7 +20,7 @@ log line.
 
 ## First, three commands
 
-Run these against the domain and load balancer you were paged about. Together they answer "is it us, is
+Run these against the domain and project you were paged about. Together they answer "is it us, is
 it them, or is it the network" in under a minute.
 
 | Command | Tells you |
@@ -44,7 +44,7 @@ curl -si -u "k_7f3a91c4:$ACME_KEY" -X POST https://acme-api.cloudpowered.service
 | Works for normal domains, fails for wildcards, intermittently | [TCP/53 blocked](#tcp53-blocked) — the truncation-retry case. This is the classic. |
 | `SERVFAIL` from public resolvers, but `dig` at the server works | A [DS record on an unsigned delegation](#ds-record-on-an-unsigned-delegation). |
 | Traefik logs `401` from acmeservice | A [key revoked or expired, or a source address outside the key's CIDR restriction](#401-from-acmeservice) — both look identical on purpose. |
-| Traefik logs `403` | The [domain is not in the inventory](#403-from-acmeservice) for that load balancer. |
+| Traefik logs `403` | The [domain is not in the inventory](#403-from-acmeservice) of the key's project. |
 | Traefik logs `409` | The [domain's delegation has never been observed](#409-from-acmeservice), so nothing is published for it yet. |
 | Traefik logs `400` | [`HTTPREQ_MODE=RAW` is set](#400-from-acmeservice), or a malformed request body. |
 | Traefik cannot connect to the endpoint at all | The [API hostname was put inside the delegated zone](#traefik-cannot-connect-at-all) (our DNS serves no `A` records), or a firewall rule. |
@@ -101,25 +101,25 @@ delegation is created, so check after every change to it. See
 
 ### 401 from acmeservice
 
-Confirm with the credential-test `curl` from an LB node itself (not from a laptop — the
+Confirm with the credential-test `curl` from one of the project's nodes (not from a laptop — the
 source address matters). A `401` covers two causes that are indistinguishable from the
 response alone, by design — the API does not reveal which, since telling an attacker "the key is
 fine, only the address is wrong" is itself useful information to leak:
 
-- The key was revoked, expired, or never matched this load balancer.
+- The key was revoked or expired, or the identifier and secret do not belong together.
 - The request's source address falls outside the key's CIDR restriction — commonly because the
   node egresses through NAT and presents a different address than expected.
 
 Check the audit log for a recent revocation or restriction change first — it is faster than guessing.
 If nothing changed there, create a temporary unrestricted key, retry, and read the source address
 the service actually saw from the audit log; compare it against the restriction on the real key. See
-[per-load-balancer setup, step 2](load-balancer-setup.md#step-2-mint-the-api-key).
+[per-project setup, step 2](project-setup.md#step-2-mint-the-api-key).
 
 ### 403 from acmeservice
 
 Authorization is a positive allowlist: a key can publish only for domains explicitly entered against
-its own load balancer. A `403` means the FQDN in the request is not in that load balancer's domain list —
-check the load balancer's **Domains** screen, or the audit log for a recent removal. This is
+its own project. A `403` means the FQDN in the request is not in that project's domain list —
+check the project's **Domains & DNS** tab, or the audit log for a recent removal. This is
 usually benign and just means a domain someone added to Traefik was never added to the inventory.
 
 ### 409 from acmeservice
@@ -130,7 +130,7 @@ makes a published challenge value reachable, so the service refuses rather than 
 that could never validate.
 
 The response body names the exact record, because this is the one refusal whose fix belongs to
-whoever is reading the load balancer's log:
+whoever is reading the Traefik log:
 
 ```
 the delegation for that name has never been observed, so nothing was published.
@@ -150,7 +150,7 @@ Distinguish it from its neighbours by the status alone: `402` is an account that
 
 Two causes: `HTTPREQ_MODE=RAW` set in Traefik's environment, which changes the request
 body to a shape this service does not implement — it must be unset, see
-[per-load-balancer setup, step 3](load-balancer-setup.md#step-3-configure-traefik). Or, less commonly, a malformed body
+[per-project setup, step 3](project-setup.md#step-3-configure-traefik). Or, less commonly, a malformed body
 from something other than Traefik talking to the endpoint. The credential-test command in
 [the three commands](#first-three-commands) deliberately sends an empty body and expects exactly this
 `400` — that is the "everything except the body is fine" signal, not a fault.
@@ -165,7 +165,7 @@ hostname simply does not resolve and Traefik cannot even open a connection. Conf
 `dig acme-api.cloudpowered.services A`; if that comes back empty or `NXDOMAIN`
 where you expected the proxy's address, this is it. See
 [why the HTTPS names must stay outside the delegated
-zone](dns-zone-setup.md#step-0-decide-the-names). The other cause is a firewall rule blocking the LB node's address from reaching the proxy
+zone](dns-zone-setup.md#step-0-decide-the-names). The other cause is a firewall rule blocking the node's address from reaching the proxy
 on `tcp/443` — check that the node's egress address is in the allowed source list.
 
 ### Issuance hangs in the propagation check
@@ -177,7 +177,7 @@ with `dig +short _acme-challenge.<domain> CNAME` from outside the network.
 If the delegation is fine, check Traefik's static configuration:
 `dnsChallenge.resolvers` must point at public resolvers, not an internal one. An internal
 resolver with a split-horizon view of our domains can see a different (or no) answer than the CA
-will see when it validates. See [per-load-balancer setup, step 3](load-balancer-setup.md#step-3-configure-traefik).
+will see when it validates. See [per-project setup, step 3](project-setup.md#step-3-configure-traefik).
 
 ### Value stuck in Live challenges
 
@@ -190,7 +190,7 @@ own sweep will eventually clear a stale value (`ACME_CHALLENGE_LIFETIME`, defaul
 
 ### CA sees no TXT record despite a logged successful publish
 
-Start with the load balancer's [Recent interactions](console-guide.md#recent-interactions)
+Start with the project's [Recent interactions](console-guide.md#recent-interactions)
 panel and switch on **"Never queried only"** — a publication the CA never queried is
 this exact symptom, and the panel turns "renewals are failing somewhere" into a list of domains to
 go and fix before you dig any further.
@@ -199,7 +199,7 @@ Two causes. First, check Traefik's environment for `LEGO_DISABLE_CNAME_SUPPORT=t
 on older builds, a missing `LEGO_EXPERIMENTAL_CNAME_SUPPORT=true`) — CNAME-following is
 the entire mechanism this service relies on, and without it Traefik's own validator, and the CA,
 look up the TXT name directly instead of following the customer's CNAME to ours, and find nothing.
-See [per-load-balancer setup, step 3](load-balancer-setup.md#step-3-configure-traefik). Second, if CNAME support is
+See [per-project setup, step 3](project-setup.md#step-3-configure-traefik). Second, if CNAME support is
 correctly enabled, check where the customer's CNAME actually points:
 `dig +short _acme-challenge.<domain> CNAME` and compare the target against the alias
 shown on that domain's `CNAME` dot in the console — a typo'd or stale target sends the query to a
@@ -301,7 +301,7 @@ warning](installation.md#3-configuration).
 If the cause is not one of the above, or the fix does not stick, escalate with:
 
 - [ ] Which domain, and which alias it maps to
-- [ ] Which project and load balancer
+- [ ] Which project
 - [ ] The key identifier involved (the display prefix, never the secret)
 - [ ] Timestamps of the failing renewal attempts
 - [ ] Output of the three commands from the top of this page

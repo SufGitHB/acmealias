@@ -45,8 +45,8 @@ interface RoleEditorData {
       <app-help-hint
         heading="Grants"
         [paragraphs]="[
-          'Each row is one permission: what it applies to, which object, and what may be done. A grant that reaches contained objects covers everything beneath the one it names: a project grant reaches that project’s load balancers, nodes and domains.',
-          'You can only grant what you hold yourself, and only from a single grant of your own: holding two load balancers separately does not let you grant the project containing them, because tomorrow that project may contain a third.'
+          'Each row is one permission: what it applies to, which object, and what may be done. A grant that reaches contained objects covers everything beneath the one it names: a project grant reaches that project’s nodes, domains and aliases.',
+          'You can only grant what you hold yourself, and only from a single grant of your own: holding grants on each of a project’s nodes does not let you grant the project, because tomorrow it may have another node.'
         ]"
       />
     </h3>
