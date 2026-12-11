@@ -140,7 +140,11 @@ func (s *Service) oauth2ConfigFor(p *oidc.Provider, pc planeClient) *oauth2.Conf
 		ClientSecret: pc.clientSecret,
 		Endpoint:     p.Endpoint(),
 		RedirectURL:  pc.redirectURL,
-		Scopes:       []string{oidc.ScopeOpenID, "profile", "email"},
+		// "groups" is asked for explicitly: picoidp (and others) emit the groups
+		// claim only when that scope is requested, and without it the staff console
+		// sees no groups and admits nobody. Providers that send groups regardless
+		// (authentik's scope mapping) or not at all ignore an unknown scope.
+		Scopes: []string{oidc.ScopeOpenID, "profile", "email", "groups"},
 	}
 }
 
