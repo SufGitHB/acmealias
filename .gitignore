@@ -3,3 +3,5 @@ examples/traefik/.env
 examples/traefik/letsencrypt/*
 !examples/traefik/letsencrypt/.gitkeep
 .DS_Store
+server/.env
+server/data/
