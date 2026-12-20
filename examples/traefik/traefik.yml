@@ -1,0 +1,29 @@
+log:
+  level: INFO
+
+entryPoints:
+  websecure:
+    address: :443
+    http:
+      tls:
+        certResolver: acmealias
+        domains:
+          - main: example.com
+            sans:
+              - '*.example.com'
+
+certificatesResolvers:
+  acmealias:
+    acme:
+      email: you@example.com
+      storage: /letsencrypt/acme.json
+      # First test: uncomment the next line to use the Let's Encrypt staging CA.
+      # When you switch back to production, also delete letsencrypt/acme.json.
+      # caServer: https://acme-staging-v02.api.letsencrypt.org/directory
+      dnsChallenge:
+        provider: httpreq
+
+providers:
+  file:
+    directory: /dynamic
+    watch: true

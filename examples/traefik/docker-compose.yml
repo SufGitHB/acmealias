@@ -1,0 +1,16 @@
+services:
+  traefik:
+    image: traefik:v3.1
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - 443:443
+    volumes:
+      - ./traefik.yml:/etc/traefik/traefik.yml:ro
+      - ./dynamic:/dynamic:ro
+      - ./letsencrypt:/letsencrypt
+
+  # Test app. Replace it with your real service later.
+  shop:
+    image: traefik/whoami
+    restart: unless-stopped

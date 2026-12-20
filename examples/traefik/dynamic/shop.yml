@@ -1,0 +1,14 @@
+http:
+  routers:
+    shop:
+      rule: Host(`shop.example.com`)
+      entryPoints:
+        - websecure
+      service: shop
+      tls: {}
+
+  services:
+    shop:
+      loadBalancer:
+        servers:
+          - url: http://shop:80

@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>How AcmeAlias answers the DNS-01 challenge</title>
+<meta name="claude:search" content="Interactive isometric walkthrough of the nine-step DNS-01 certificate validation between Traefik, Let’s Encrypt, your DNS provider and AcmeAlias. Step through it or autoplay it. Looks like a blueprint-style network diagram with blocks and animated arrows. Also known as ACME challenge explainer or acme-dns CNAME delegation.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500&family=IBM+Plex+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+--bg:#EDF0F4;--panel:#F8F9FB;--ink:#14233A;--muted:#55657C;--line:#C9D1DD;--acc:#0B6BCB;--accbg:#DCEAFB;
+--f-t:#DDE3EC;--f-l:#D5EBDD;--f-d:#DDE3EC;--f-a:#CFE0FA;--sans:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0C1320;--panel:#131C2B;--ink:#E6ECF5;--muted:#93A3BA;--line:#26324A;--acc:#5CB0FF;--accbg:#173052;--f-t:#2A3649;--f-l:#1F4033;--f-d:#2A3649;--f-a:#1F3F6E}}
+:root[data-theme="dark"]{--bg:#0C1320;--panel:#131C2B;--ink:#E6ECF5;--muted:#93A3BA;--line:#26324A;--acc:#5CB0FF;--accbg:#173052;--f-t:#2A3649;--f-l:#1F4033;--f-d:#2A3649;--f-a:#1F3F6E}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.6 var(--sans)}
+.wrap{max-width:1080px;margin:0 auto;padding:28px 20px 40px}
+header{display:flex;gap:16px;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;margin-bottom:20px}
+h1{font-size:clamp(24px,4vw,34px);line-height:1.15;font-weight:500;margin:0 0 6px;letter-spacing:-.01em}
+header p{margin:0;color:var(--muted);max-width:56ch}
+button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.stage{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:20px;align-items:start}
+.scene{border:1px solid var(--line);border-radius:14px;background:var(--panel);background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:28px 28px;background-position:-1px -1px}
+.scene svg{display:block;width:100%;height:auto}
+.side{display:flex;flex-direction:column;gap:14px}
+ol{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:14px;background:var(--panel);overflow:hidden}
+li+li{border-top:1px solid var(--line)}
+li button{display:flex;gap:12px;width:100%;text-align:left;border:0;background:transparent;color:var(--ink);padding:10px 14px;font:inherit;font-size:15px;cursor:pointer}
+li button:hover{background:var(--bg)}
+.n{flex:none;width:24px;height:24px;border-radius:50%;border:1px solid var(--line);font:400 12px/22px var(--mono);text-align:center;color:var(--muted)}
+li.on button{background:var(--accbg)}
+li.on .n{background:var(--acc);border-color:var(--acc);color:var(--panel)}
+li.done .n{color:var(--acc);border-color:var(--acc)}
+.d{display:none;font-size:14px;color:var(--muted);margin-top:2px}
+li.on .d{display:block}
+li.on .t{font-weight:500}
+.ctl{display:flex;gap:8px}
+.ctl button{flex:1;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:10px;padding:9px 12px;font:inherit;font-size:14px;cursor:pointer}
+.ctl button:hover{border-color:var(--acc)}
+.ctl .p{background:var(--acc);border-color:var(--acc);color:var(--panel);font-weight:500}
+.flow{stroke-dasharray:7 5}
+@media (prefers-reduced-motion:no-preference){.flow{animation:dash .9s linear infinite}@keyframes dash{to{stroke-dashoffset:-24}}}
+@media (max-width:820px){.stage{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main class="wrap">
+<header>
+<div><h1 id="h1"></h1><p id="sub"></p></div>
+</header>
+<section class="stage">
+<div class="scene"><svg id="sc" viewBox="0 0 680 490" role="img" aria-label="Isometric diagram: Let’s Encrypt, Traefik, your DNS and AcmeAlias. An animated arrow shows the current step."></svg></div>
+<div class="side">
+<ol id="list"></ol>
+<div class="ctl"><button id="pv"></button><button id="pl" class="p"></button><button id="nx"></button></div>
+</div>
+</section>
+</main>
+<script>
+const L={
+en:{h:"How AcmeAlias answers the DNS-01 challenge",s:"Nine steps from certificate request to cleanup. Your DNS token never leaves your hands.",back:"Back",next:"Next",play:"Play",pause:"Pause",c1:"CNAME (published once)",
+st:[["Traefik asks for a certificate","Traefik tells Let’s Encrypt it wants a certificate for example.com."],
+["Let’s Encrypt sends a secret","It returns a random value (here abc123) that must appear as a TXT record to prove control."],
+["Traefik hands the value to AcmeAlias","It uses a small API key, not your DNS token. AcmeAlias stores abc123 and your DNS is untouched."],
+["Let’s Encrypt checks your DNS","It asks for the TXT record at _acme-challenge.example.com."],
+["Your DNS answers with the CNAME","There is no TXT here, only the CNAME you published once. It points to the alias."],
+["Let’s Encrypt follows the CNAME","It now asks AcmeAlias for the TXT record of the alias name."],
+["AcmeAlias answers abc123","It matches the secret from step 2, so you have proven control of the domain."],
+["Certificate issued","Let’s Encrypt sends the signed certificate to Traefik. The private key never left Traefik."],
+["Cleanup","Traefik tells AcmeAlias to delete the value. It was only live for a few minutes."]]}};
+const ns="http://www.w3.org/2000/svg",S=document.getElementById("sc");
+const el=(n,a,p)=>{const e=document.createElementNS(ns,n);for(const k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e};
+const N={T:[120,235],L:[340,95],D:[560,235],A:[340,350]},AW=56,BH=30,DH=36;
+const base=el("g",{},S),blocks=el("g",{},S),dyn=el("g",{},S),tops={};
+[["T","L"],["L","D"],["T","A"],["L","A"]].forEach(p=>{const a=N[p[0]],b=N[p[1]],dx=b[0]-a[0],dy=b[1]-a[1],l=Math.hypot(dx,dy),ux=dx/l,uy=dy/l;
+el("line",{x1:a[0]+ux*66,y1:a[1]+8+uy*66,x2:b[0]-ux*66,y2:b[1]+8-uy*66,stroke:"var(--line)","stroke-width":1.5,"stroke-dasharray":"3 4"},base)});
+function block(k,name,f){const c=N[k][0],y=N[k][1],g=el("g",{},blocks),st={stroke:"var(--muted)","stroke-width":1,"stroke-linejoin":"round"};
+tops[k]=el("polygon",{points:`${c},${y-BH} ${c+AW},${y} ${c},${y+BH} ${c-AW},${y}`,fill:`var(${f})`,...st},g);
+const Lf=`${c-AW},${y} ${c},${y+BH} ${c},${y+BH+DH} ${c-AW},${y+DH}`,Rf=`${c},${y+BH} ${c+AW},${y} ${c+AW},${y+DH} ${c},${y+BH+DH}`;
+el("polygon",{points:Lf,fill:`var(${f})`,...st},g);el("polygon",{points:Lf,fill:"#000",opacity:.1},g);
+el("polygon",{points:Rf,fill:`var(${f})`,...st},g);el("polygon",{points:Rf,fill:"#000",opacity:.2},g);
+const t=el("text",{x:c,y:y+BH+DH+22,"text-anchor":"middle","font-size":15,"font-weight":500,fill:"var(--ink)","font-family":"var(--sans)"},g);t.textContent=name}
+function chip(k){const c=N[k][0],y=N[k][1]+BH+DH+32,g=el("g",{},blocks);
+el("rect",{x:c-80,y,width:160,height:24,rx:6,fill:"var(--panel)",stroke:"var(--line)"},g);
+const t=el("text",{x:c,y:y+16,"text-anchor":"middle","font-size":12,fill:"var(--muted)","font-family":"var(--mono)"},g);g.t=t;return g}
+block("T","Traefik","--f-t");block("L","Let’s Encrypt","--f-l");block("D","Your DNS","--f-d");block("A","AcmeAlias","--f-a");
+const chD=chip("D"),chA=chip("A");chA.t.textContent="TXT = abc123";
+const E=[["T","L"],["L","T"],["T","A"],["L","D"],["D","L"],["L","A"],["A","L"],["L","T"],["T","A"]];
+let lang="en",cur=0,timer=null;
+const $=id=>document.getElementById(id),list=$("list");
+function draw(i){dyn.innerHTML="";const a=N[E[i][0]],b=N[E[i][1]],dx=b[0]-a[0],dy=b[1]-a[1],l=Math.hypot(dx,dy),ux=dx/l,uy=dy/l,nx=-uy*8,ny=ux*8;
+const x1=a[0]+ux*66+nx,y1=a[1]+8+uy*66+ny,x2=b[0]-ux*66+nx,y2=b[1]+8-uy*66+ny;
+el("line",{x1,y1,x2:x2-ux*8,y2:y2-uy*8,stroke:"var(--acc)","stroke-width":3,"stroke-linecap":"round",class:"flow"},dyn);
+el("polygon",{points:`${x2},${y2} ${x2-ux*12-uy*6},${y2-uy*12+ux*6} ${x2-ux*12+uy*6},${y2-uy*12-ux*6}`,fill:"var(--acc)"},dyn);
+const mx=(x1+x2)/2+nx*1.8,my=(y1+y2)/2+ny*1.8;
+el("circle",{cx:mx,cy:my,r:13,fill:"var(--accbg)",stroke:"var(--acc)","stroke-width":1.5},dyn);
+const t=el("text",{x:mx,y:my+5,"text-anchor":"middle","font-size":14,"font-weight":500,fill:"var(--acc)","font-family":"var(--sans)"},dyn);t.textContent=i+1;
+for(const k in tops)tops[k].setAttribute("stroke-width",k==E[i][0]||k==E[i][1]?3:1);
+chA.style.display=i>=2&&i<=7?"block":"none"}
+function build(){const T=L[lang];$("h1").textContent=T.h;$("sub").textContent=T.s;$("pv").textContent=T.back;$("nx").textContent=T.next;chD.t.textContent=T.c1;
+list.innerHTML="";T.st.forEach((s,i)=>{const li=document.createElement("li");li.innerHTML=`<button><span class="n">${i+1}</span><span><span class="t"></span><span class="d" style="display:block"></span></span></button>`;
+li.querySelector(".t").textContent=s[0];li.querySelector(".d").textContent=s[1];li.querySelector("button").onclick=()=>go(i);list.appendChild(li)});
+pl();mark()}
+function mark(){[...list.children].forEach((li,i)=>{li.className=i==cur?"on":i<cur?"done":"";li.querySelector(".d").style.display=i==cur?"block":"none"});draw(cur)}
+function go(i){cur=(i+9)%9;mark();list.children[cur].scrollIntoView({block:"nearest"})}
+function pl(){$("pl").textContent=timer?L[lang].pause:L[lang].play}
+function toggle(){if(timer){clearInterval(timer);timer=null}else timer=setInterval(()=>go(cur+1),3400);pl()}
+$("pv").onclick=()=>go(cur-1);$("nx").onclick=()=>go(cur+1);$("pl").onclick=toggle;
+addEventListener("keydown",e=>{if(e.key=="ArrowRight")go(cur+1);if(e.key=="ArrowLeft")go(cur-1)});
+build();
+</script>
+</body>
+</html>
