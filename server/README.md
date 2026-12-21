@@ -3,7 +3,7 @@
 This folder runs your **own AcmeAlias server** (`acmeservice`): the authoritative DNS responder + the HTTP API/console.  
 With this, Traefik (or cert-manager/acme.sh/lego) talks to *your* server instead of `api.acmealias.com`, and you keep full control.
 
-> **You need a real server for this to work on the internet:** a public static IP, ports **53/UDP and 53/TCP** open, and a DNS zone delegated to this server. It will not work from a laptop behind NAT. The config below is the real one you deploy on that server.
+> **You need a real server for this to work on the internet:** a public static IP, ports **53/UDP and 53/TCP** open, and a DNS zone delegated to this server. It will not work from a machine behind NAT without public port 53 forwarding. The config below is the real one to deploy on that server.
 
 ## What this server does
 
@@ -183,12 +183,8 @@ Let's Encrypt --(DNS TXT query)--> your AcmeAlias DNS (:53)  <-- CNAME from your
 Let's Encrypt issues cert -----------> Traefik saves it
 ```
 
-## 6. PowerDNS note (this machine)
+## 6. Notes
 
-On this laptop PowerDNS was stopped temporarily to free port 53. Bring it back with:
-
-```bash
-sudo docker compose -f /var/lib/docker/powerdns/docker-compose.yml up -d
-```
-
-(Do **not** run this AcmeAlias server on port 53 on the same machine as PowerDNS.)
+- Port 53 must be free on the host (only one DNS server can bind it). If another DNS service is using it (systemd-resolved stub, bind, PowerDNS, dnsmasq, etc.), stop/disable it or bind AcmeAlias to a different host/IP.
+- Do **not** run AcmeAlias and another DNS server on the same IP:53.
+- The full upstream source/production stack (with bundled authentik) is at https://github.com/rmalchow/acmealias (`production/` + `docs/installation.md`).

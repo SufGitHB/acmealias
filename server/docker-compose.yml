@@ -34,7 +34,7 @@ services:
     cap_add:
       - NET_BIND_SERVICE
     ports:
-      # DNS (public). Both UDP and TCP are required.
+      # DNS (public). Both UDP and TCP are required. Port 53 must be free on the host.
       - "53:53/udp"
       - "53:53/tcp"
       # HTTP API + console. Keep local and expose via a TLS reverse proxy.
